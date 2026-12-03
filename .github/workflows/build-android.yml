@@ -1,28 +1,18 @@
 
-# .github/workflows/build-android.yml
-# AI Coding Agent — Generate Android Project & Build APK
-#
-# Operation:
-# generate = Create project branch and open a Pull Request.
-# build    = Build the merged Android project and upload Debug APK.
-#
-# IMPORTANT:
-# Review and merge the generated PR manually before selecting build.
-
-name: AI Coding Agent - Generate & Build
+name: Omni AI Android Build
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Choose generate or build"
+        description: "Choose an operation"
         required: true
         type: choice
         options:
           - generate
           - build
       target_branch:
-        description: "Target branch"
+        description: "Branch to generate from or build"
         required: true
         default: main
         type: string
@@ -31,29 +21,17 @@ permissions:
   contents: write
   pull-requests: write
 
-env:
-  PACKAGE: "com.aicodingagent.app"
-  JAVA: "17"
-  GRADLE: "8.5"
-
 jobs:
-
-  # ==========================================
-  # GENERATE AND CREATE PULL REQUEST
-  # ==========================================
-
   generate:
-    name: Generate Android Project
-    if: github.event.inputs.operation == 'generate'
+    if: ${{ inputs.operation == 'generate' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.target_branch }}
+          ref: ${{ inputs.target_branch }}
           fetch-depth: 0
 
       - name: Set up Python
@@ -61,110 +39,77 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Create generation branch
-        id: branch
-        run: |
-          BRANCH="ai-generated/android-project-${GITHUB_RUN_ID}"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          git checkout -b "$BRANCH"
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
 
       - name: Generate Android project
         run: |
-          mkdir -p generated_project
-
-          # Preserve your existing complete generator.
-          # It must create the Android project inside generated_project.
-          if [ -f generate_project.py ]; then
-            python3 generate_project.py
-          else
-            echo "ERROR: generate_project.py is missing."
-            echo "Add your complete Android project generator."
-            exit 1
-          fi
+          set -e
+          test -f generate_project.py
+          python3 generate_project.py
 
       - name: Validate Android project
         run: |
-          test -f generated_project/settings.gradle || \
-          test -f generated_project/settings.gradle.kts || \
-          { echo "Missing Gradle settings file"; exit 1; }
+          set -e
+          test -f generated_project/settings.gradle
+          test -f generated_project/build.gradle
+          test -f generated_project/app/build.gradle
+          test -f generated_project/app/src/main/AndroidManifest.xml
 
-          test -f generated_project/build.gradle || \
-          test -f generated_project/build.gradle.kts || \
-          { echo "Missing root Gradle build file"; exit 1; }
-
-          test -f generated_project/app/build.gradle || \
-          test -f generated_project/app/build.gradle.kts || \
-          { echo "Missing app Gradle build file"; exit 1; }
-
-          test -f generated_project/app/src/main/AndroidManifest.xml || \
-          { echo "Missing AndroidManifest.xml"; exit 1; }
-
-      - name: Commit generated project
+      - name: Generate Gradle Wrapper
+        working-directory: generated_project
         run: |
+          set -e
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+
+      - name: Create branch and commit
+        id: commit
+        run: |
+          set -e
+          BRANCH="omni-ai/generated-${GITHUB_RUN_ID}"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
           git config user.name "github-actions[bot]"
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add generated_project generate_project.py
-
-          if git diff --cached --quiet; then
-            echo "No generated changes found."
-            exit 1
-          fi
-
-          git commit -m "Generate Android AI Coding Agent project"
-
-      - name: Push generation branch
-        run: |
-          git push origin "${{ steps.branch.outputs.branch }}"
+          git checkout -b "$BRANCH"
+          git add generated_project
+          git commit -m "Generate Omni AI Android project"
+          git push origin "$BRANCH"
 
       - name: Create Pull Request
-        id: create_pr
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          base: ${{ github.event.inputs.target_branch }}
-          branch: ${{ steps.branch.outputs.branch }}
-          title: "Generate Android AI Coding Agent Project"
-          body: |
-            ## Generated Android Project
-
-            This Pull Request contains the generated Android project.
-
-            ### Before merging
-            - Review the generated source files.
-            - Check Gradle configuration.
-            - Verify Android permissions and app configuration.
-            - Confirm that required API keys are stored securely.
-
-            Merge manually after review.
-          delete-branch: false
-
-      - name: Display Pull Request result
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Generation completed."
-          echo "PR URL: ${{ steps.create_pr.outputs.pull-request-url }}"
-
-  # ==========================================
-  # BUILD AND UPLOAD DEBUG APK
-  # ==========================================
+          gh pr create \
+            --base "${{ inputs.target_branch }}" \
+            --head "${{ steps.commit.outputs.branch }}" \
+            --title "Generate Omni AI Android project" \
+            --body "Generated Android project with NVIDIA provider settings, model discovery, role selection and multi-model team requests. Review before merging."
 
   build:
-    name: Build Android Debug APK
-    if: github.event.inputs.operation == 'build'
+    if: ${{ inputs.operation == 'build' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
     steps:
-
-      - name: Checkout merged project
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.target_branch }}
-          path: .
-          fetch-depth: 0
+          ref: ${{ inputs.target_branch }}
 
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -173,53 +118,27 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK packages
+      - name: Install SDK packages
         run: |
-          sdkmanager "platforms;android-34"
-          sdkmanager "build-tools;34.0.0"
           yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Validate project
         run: |
-          test -d generated_project || {
-            echo "Generated project not found."
-            exit 1
-          }
+          set -e
+          test -f generated_project/gradlew
+          test -f generated_project/app/build.gradle
 
-          test -f generated_project/gradlew || {
-            echo "Gradle wrapper missing."
-            exit 1
-          }
-
-          test -f generated_project/app/build.gradle || \
-          test -f generated_project/app/build.gradle.kts || {
-            echo "App Gradle configuration missing."
-            exit 1
-          }
-
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: generated_project
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
-      - name: Verify APK
-        run: |
-          APK="generated_project/app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -f "$APK" ]; then
-            echo "APK was not generated."
-            exit 1
-          fi
-
-          ls -lh "$APK"
-
-      - name: Upload Debug APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Coding-Agent-Debug-APK
+          name: Omni-AI-Debug-APK
           path: generated_project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-
-# END OF WORKFLOW
