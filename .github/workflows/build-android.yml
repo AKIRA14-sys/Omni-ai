@@ -1,18 +1,18 @@
 
-name: Omni AI Android Build
+name: Omni AI Android Pipeline
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Choose an operation"
+        description: "Choose what to do"
         required: true
         type: choice
         options:
           - generate
           - build
       target_branch:
-        description: "Branch to generate from or build"
+        description: "Branch to use"
         required: true
         default: main
         type: string
@@ -21,6 +21,10 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: omni-ai-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   generate:
     if: ${{ inputs.operation == 'generate' }}
@@ -28,7 +32,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_branch }}
@@ -39,32 +43,24 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-
       - name: Generate Android project
         run: |
           set -e
-          test -f generate_project.py
           python3 generate_project.py
 
-      - name: Validate Android project
+      - name: Validate generated files
         run: |
           set -e
+
           test -f generated_project/settings.gradle
           test -f generated_project/build.gradle
           test -f generated_project/app/build.gradle
           test -f generated_project/app/src/main/AndroidManifest.xml
+          test -f generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java
 
-      - name: Generate Gradle Wrapper
+          echo "Android project validation passed."
+
+      - name: Generate Gradle wrapper
         working-directory: generated_project
         run: |
           set -e
@@ -77,26 +73,38 @@ jobs:
         id: commit
         run: |
           set -e
-          BRANCH="omni-ai/generated-${GITHUB_RUN_ID}"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
+          BRANCH="omni-ai/update-${GITHUB_RUN_ID}"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
+
           git add generated_project
-          git commit -m "Generate Omni AI Android project"
+
+          if git diff --cached --quiet; then
+            echo "No generated project changes to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "Update Omni AI Android project"
           git push origin "$BRANCH"
 
-      - name: Create Pull Request
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create pull request
+        if: steps.commit.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh pr create \
             --base "${{ inputs.target_branch }}" \
             --head "${{ steps.commit.outputs.branch }}" \
-            --title "Generate Omni AI Android project" \
-            --body "Generated Android project with NVIDIA provider settings, model discovery, role selection and multi-model team requests. Review before merging."
+            --title "Update Omni AI Android project" \
+            --body "Updates the generated Omni AI Android project. Review the changes before merging."
 
   build:
     if: ${{ inputs.operation == 'build' }}
@@ -104,7 +112,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_branch }}
@@ -118,7 +126,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install SDK packages
+      - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
@@ -135,7 +143,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Omni-AI-Debug-APK
