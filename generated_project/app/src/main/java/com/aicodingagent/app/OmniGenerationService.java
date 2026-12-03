@@ -23,24 +23,36 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 
 public class OmniGenerationService extends Service {
+
     public static final String ACTION_START =
         "com.aicodingagent.app.GENERATE";
+
     public static final String ACTION_STOP =
         "com.aicodingagent.app.STOP_GENERATION";
+
     public static final String ACTION_UPDATE =
         "com.aicodingagent.app.GENERATION_UPDATE";
 
     private static final String MODEL =
         "nvidia/nemotron-3-ultra-550b-a55b";
+
     private static final String ENDPOINT =
         "https://integrate.api.nvidia.com/v1/chat/completions";
 
     private static final String PREF_SECURE = "omni_secure";
     private static final String PREF_GEN = "omni_generation";
     private static final String KEY_ALIAS = "omni_nvidia_key";
+
     private static final int NOTIFICATION_ID = 7412;
 
+    // Maximum output tokens for each NVIDIA request.
+    private static final int MAX_OUTPUT_TOKENS = 32768;
+
+    // Initial request plus up to two automatic continuation requests.
+    private static final int MAX_CONTINUATIONS = 2;
+
     private volatile boolean cancelled = false;
+
     private Thread worker;
     private String conversationId = "";
 
@@ -52,13 +64,19 @@ public class OmniGenerationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+
+        if (intent != null &&
+            ACTION_STOP.equals(intent.getAction())) {
+
             cancelled = true;
 
-            if (worker != null) worker.interrupt();
+            if (worker != null) {
+                worker.interrupt();
+            }
 
             stopForeground(true);
             stopSelf();
+
             return START_NOT_STICKY;
         }
 
@@ -98,14 +116,16 @@ public class OmniGenerationService extends Service {
         );
 
         worker.start();
+
         return START_STICKY;
     }
 
     private void runGeneration(String messagesJson) {
-        HttpURLConnection connection = null;
+
         StringBuilder answer = new StringBuilder();
 
         try {
+
             String key = getNvidiaKey();
 
             if (key.isEmpty()) {
@@ -118,6 +138,7 @@ public class OmniGenerationService extends Service {
 
             JSONObject systemMessage = new JSONObject();
             systemMessage.put("role", "system");
+
             systemMessage.put(
                 "content",
                 "You are Omni AI, a helpful expert assistant and software engineering assistant. " +
@@ -140,120 +161,93 @@ public class OmniGenerationService extends Service {
                 messages.put(incoming.get(i));
             }
 
-            JSONObject body = new JSONObject();
-            body.put("model", MODEL);
-            body.put("messages", messages);
-            body.put("temperature", 0.2);
-            body.put("top_p", 0.9);
-            body.put("max_tokens", 4096);
-            body.put("stream", true);
-            body.put(
-                "chat_template_kwargs",
-                new JSONObject().put("enable_thinking", true)
-            );
+            int continuationCount = 0;
+            boolean finished = false;
 
-            connection = (HttpURLConnection)
-                new URL(ENDPOINT).openConnection();
+            while (!finished && !cancelled) {
 
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(30000);
-            connection.setReadTimeout(300000);
-            connection.setDoOutput(true);
-
-            connection.setRequestProperty(
-                "Authorization", "Bearer " + key
-            );
-            connection.setRequestProperty(
-                "Content-Type", "application/json"
-            );
-            connection.setRequestProperty(
-                "Accept", "text/event-stream"
-            );
-
-            try (OutputStream out = connection.getOutputStream()) {
-                out.write(
-                    body.toString().getBytes(StandardCharsets.UTF_8)
+                String finishReason = sendStreamingRequest(
+                    key,
+                    messages,
+                    answer
                 );
-                out.flush();
-            }
 
-            int responseCode = connection.getResponseCode();
+                if (cancelled) {
+                    break;
+                }
 
-            InputStream stream =
-                responseCode >= 200 && responseCode < 300
-                    ? connection.getInputStream()
-                    : connection.getErrorStream();
+                if ("length".equals(finishReason)) {
 
-            if (responseCode < 200 || responseCode >= 300) {
-                String error = readAll(stream);
+                    if (continuationCount >= MAX_CONTINUATIONS) {
 
-                throw new Exception(
-                    "NVIDIA HTTP " + responseCode + ": " +
-                    trim(error, 900)
-                );
-            }
+                        answer.append(
+                            "\n\n> **Response limit reached:** Omni AI used its automatic continuation allowance. " +
+                            "Ask it to continue if more content is needed."
+                        );
 
-            try (
-                BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(
-                        stream, StandardCharsets.UTF_8
-                    )
-                )
-            ) {
-                String line;
-
-                while ((line = reader.readLine()) != null && !cancelled) {
-                    if (!line.startsWith("data:")) continue;
-
-                    String data = line.substring(5).trim();
-
-                    if (data.isEmpty() || "[DONE]".equals(data)) {
-                        continue;
+                        finished = true;
+                        break;
                     }
 
-                    try {
-                        JSONObject event = new JSONObject(data);
-                        JSONArray choices = event.optJSONArray("choices");
+                    continuationCount++;
 
-                        if (choices == null || choices.length() == 0) {
-                            continue;
-                        }
+                    updateNotification(
+                        "Continuing response (" +
+                        continuationCount + "/" +
+                        MAX_CONTINUATIONS + ")…"
+                    );
 
-                        JSONObject choice = choices.optJSONObject(0);
-                        if (choice == null) continue;
+                    // Give the model its complete previous answer
+                    // so it can continue from where it stopped.
+                    JSONObject assistantMessage = new JSONObject();
+                    assistantMessage.put("role", "assistant");
+                    assistantMessage.put("content", answer.toString());
+                    messages.put(assistantMessage);
 
-                        JSONObject delta = choice.optJSONObject("delta");
-                        if (delta == null) continue;
+                    JSONObject continuationMessage = new JSONObject();
+                    continuationMessage.put("role", "user");
 
-                        String piece = delta.optString("content", "");
+                    continuationMessage.put(
+                        "content",
+                        "Continue exactly where your previous response stopped. " +
+                        "Do not repeat the previous response. " +
+                        "Continue the unfinished explanation or code, " +
+                        "preserving the same formatting and structure. " +
+                        "If you were writing a complete file, finish that file."
+                    );
 
-                        if (!piece.isEmpty()) {
-                            answer.append(piece);
+                    messages.put(continuationMessage);
 
-                            saveState(
-                                "running",
-                                answer.toString(),
-                                "",
-                                ""
-                            );
+                    continue;
+                }
 
-                            broadcastUpdate();
-                        }
-                    } catch (JSONException ignored) {
-                        // Ignore non-JSON event lines.
-                    }
+                if ("stop".equals(finishReason) ||
+                    finishReason.isEmpty()) {
+
+                    finished = true;
+
+                } else {
+
+                    throw new Exception(
+                        "NVIDIA ended generation unexpectedly. Finish reason: " +
+                        finishReason
+                    );
                 }
             }
 
             if (cancelled) {
+
                 saveState(
                     "stopped",
                     answer.toString(),
                     answer.toString(),
                     ""
                 );
+
                 broadcastUpdate();
+
             } else {
+
                 saveState(
                     "complete",
                     answer.toString(),
@@ -261,11 +255,15 @@ public class OmniGenerationService extends Service {
                     ""
                 );
 
-                updateNotification("Omni AI response completed.");
+                updateNotification(
+                    "Omni AI response completed."
+                );
+
                 broadcastUpdate();
             }
 
         } catch (Exception e) {
+
             String message = e.getMessage() == null
                 ? "Generation failed."
                 : e.getMessage();
@@ -284,23 +282,217 @@ public class OmniGenerationService extends Service {
             broadcastUpdate();
 
         } finally {
-            if (connection != null) connection.disconnect();
 
             stopForeground(true);
             stopSelf();
         }
     }
 
+    private String sendStreamingRequest(
+        String key,
+        JSONArray messages,
+        StringBuilder answer
+    ) throws Exception {
+
+        HttpURLConnection connection = null;
+
+        try {
+
+            JSONObject body = new JSONObject();
+
+            body.put("model", MODEL);
+            body.put("messages", messages);
+            body.put("temperature", 0.2);
+            body.put("top_p", 0.9);
+
+            // Increased from 4096 to 32768.
+            body.put("max_tokens", MAX_OUTPUT_TOKENS);
+
+            body.put("stream", true);
+
+            body.put(
+                "chat_template_kwargs",
+                new JSONObject().put("enable_thinking", true)
+            );
+
+            connection = (HttpURLConnection)
+                new URL(ENDPOINT).openConnection();
+
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(30000);
+            connection.setReadTimeout(300000);
+            connection.setDoOutput(true);
+
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer " + key
+            );
+
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json"
+            );
+
+            connection.setRequestProperty(
+                "Accept",
+                "text/event-stream"
+            );
+
+            try (OutputStream out = connection.getOutputStream()) {
+
+                out.write(
+                    body.toString().getBytes(StandardCharsets.UTF_8)
+                );
+
+                out.flush();
+            }
+
+            int responseCode = connection.getResponseCode();
+
+            InputStream stream =
+                responseCode >= 200 && responseCode < 300
+                    ? connection.getInputStream()
+                    : connection.getErrorStream();
+
+            if (responseCode < 200 || responseCode >= 300) {
+
+                String error = readAll(stream);
+
+                throw new Exception(
+                    "NVIDIA HTTP " + responseCode + ": " +
+                    trim(error, 900)
+                );
+            }
+
+            String finishReason = "";
+            boolean receivedDone = false;
+
+            try (
+                BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                        stream,
+                        StandardCharsets.UTF_8
+                    )
+                )
+            ) {
+
+                String line;
+
+                while ((line = reader.readLine()) != null &&
+                       !cancelled) {
+
+                    if (!line.startsWith("data:")) {
+                        continue;
+                    }
+
+                    String data = line.substring(5).trim();
+
+                    if (data.isEmpty()) {
+                        continue;
+                    }
+
+                    if ("[DONE]".equals(data)) {
+                        receivedDone = true;
+                        break;
+                    }
+
+                    try {
+
+                        JSONObject event = new JSONObject(data);
+
+                        JSONArray choices =
+                            event.optJSONArray("choices");
+
+                        if (choices == null ||
+                            choices.length() == 0) {
+                            continue;
+                        }
+
+                        JSONObject choice =
+                            choices.optJSONObject(0);
+
+                        if (choice == null) {
+                            continue;
+                        }
+
+                        String reason =
+                            choice.optString("finish_reason", "");
+
+                        if (!reason.isEmpty() &&
+                            !"null".equals(reason)) {
+
+                            finishReason = reason;
+                        }
+
+                        JSONObject delta =
+                            choice.optJSONObject("delta");
+
+                        if (delta == null) {
+                            continue;
+                        }
+
+                        String piece =
+                            delta.optString("content", "");
+
+                        if (!piece.isEmpty()) {
+
+                            answer.append(piece);
+
+                            saveState(
+                                "running",
+                                answer.toString(),
+                                "",
+                                ""
+                            );
+
+                            broadcastUpdate();
+                        }
+
+                    } catch (JSONException ignored) {
+                        // Ignore malformed or non-JSON SSE events.
+                    }
+                }
+            }
+
+            if (cancelled) {
+                return "cancelled";
+            }
+
+            if (finishReason.isEmpty() && !receivedDone) {
+
+                throw new Exception(
+                    "The NVIDIA stream ended before completion was confirmed. " +
+                    "Your partial response has been preserved."
+                );
+            }
+
+            return finishReason;
+
+        } finally {
+
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
     private String readAll(InputStream in) throws Exception {
-        if (in == null) return "";
+
+        if (in == null) {
+            return "";
+        }
 
         StringBuilder result = new StringBuilder();
 
         try (
             BufferedReader reader = new BufferedReader(
-                new InputStreamReader(in, StandardCharsets.UTF_8)
+                new InputStreamReader(
+                    in,
+                    StandardCharsets.UTF_8
+                )
             )
         ) {
+
             String line;
 
             while ((line = reader.readLine()) != null) {
@@ -317,6 +509,7 @@ public class OmniGenerationService extends Service {
         String result,
         String error
     ) {
+
         getSharedPreferences(PREF_GEN, MODE_PRIVATE)
             .edit()
             .putString("status_" + conversationId, status)
@@ -331,14 +524,26 @@ public class OmniGenerationService extends Service {
     }
 
     private void broadcastUpdate() {
+
         Intent update = new Intent(ACTION_UPDATE);
+
         update.setPackage(getPackageName());
-        update.putExtra("conversation_id", conversationId);
+
+        update.putExtra(
+            "conversation_id",
+            conversationId
+        );
+
         sendBroadcast(update);
     }
 
     private Notification buildNotification(String message) {
-        Intent stop = new Intent(this, OmniGenerationService.class);
+
+        Intent stop = new Intent(
+            this,
+            OmniGenerationService.class
+        );
+
         stop.setAction(ACTION_STOP);
 
         PendingIntent stopPending = PendingIntent.getService(
@@ -393,10 +598,13 @@ public class OmniGenerationService extends Service {
     }
 
     private void updateNotification(String message) {
+
         NotificationManager manager =
-            (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+            (NotificationManager)
+                getSystemService(NOTIFICATION_SERVICE);
 
         if (manager != null) {
+
             manager.notify(
                 NOTIFICATION_ID,
                 buildNotification(message)
@@ -405,7 +613,9 @@ public class OmniGenerationService extends Service {
     }
 
     private void createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= 26) {
+
             NotificationChannel channel =
                 new NotificationChannel(
                     "omni_generation",
@@ -418,9 +628,8 @@ public class OmniGenerationService extends Service {
             );
 
             NotificationManager manager =
-                (NotificationManager)getSystemService(
-                    NOTIFICATION_SERVICE
-                );
+                (NotificationManager)
+                    getSystemService(NOTIFICATION_SERVICE);
 
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -429,15 +638,23 @@ public class OmniGenerationService extends Service {
     }
 
     private String getNvidiaKey() {
+
         try {
+
             String stored = getSharedPreferences(
-                PREF_SECURE, MODE_PRIVATE
+                PREF_SECURE,
+                MODE_PRIVATE
             ).getString("key", "");
 
-            if (stored.isEmpty()) return "";
+            if (stored.isEmpty()) {
+                return "";
+            }
 
             String[] parts = stored.split(":", 2);
-            if (parts.length != 2) return "";
+
+            if (parts.length != 2) {
+                return "";
+            }
 
             Cipher cipher =
                 Cipher.getInstance("AES/GCM/NoPadding");
@@ -447,34 +664,47 @@ public class OmniGenerationService extends Service {
                 getSecretKey(),
                 new GCMParameterSpec(
                     128,
-                    Base64.decode(parts[0], Base64.NO_WRAP)
+                    Base64.decode(
+                        parts[0],
+                        Base64.NO_WRAP
+                    )
                 )
             );
 
             return new String(
                 cipher.doFinal(
-                    Base64.decode(parts[1], Base64.NO_WRAP)
+                    Base64.decode(
+                        parts[1],
+                        Base64.NO_WRAP
+                    )
                 ),
                 StandardCharsets.UTF_8
             );
 
         } catch (Exception e) {
+
             return "";
         }
     }
 
     private SecretKey getSecretKey() throws Exception {
-        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+
+        KeyStore keyStore =
+            KeyStore.getInstance("AndroidKeyStore");
+
         keyStore.load(null);
 
         if (keyStore.containsAlias(KEY_ALIAS)) {
-            return (SecretKey)keyStore.getKey(KEY_ALIAS, null);
+
+            return (SecretKey)
+                keyStore.getKey(KEY_ALIAS, null);
         }
 
-        KeyGenerator generator = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES,
-            "AndroidKeyStore"
-        );
+        KeyGenerator generator =
+            KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES,
+                "AndroidKeyStore"
+            );
 
         generator.init(
             new KeyGenParameterSpec.Builder(
@@ -494,7 +724,11 @@ public class OmniGenerationService extends Service {
     }
 
     private String trim(String value, int max) {
-        if (value == null) return "";
+
+        if (value == null) {
+            return "";
+        }
+
         return value.length() > max
             ? value.substring(0, max)
             : value;
