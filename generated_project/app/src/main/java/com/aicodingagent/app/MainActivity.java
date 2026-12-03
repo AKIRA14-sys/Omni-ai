@@ -40,6 +40,10 @@ private static final int PICK_PHONE_FILE = 502;
     private LinearLayout page;
     private EditText keyInput, promptInput, editor, nameInput;
     private TextView status, output, currentFileLabel, projectLabel;
+    // OMNI_NEMOTRON_STREAM_TEST_V1
+    private EditText nemotronPrompt;
+    private TextView nemotronOutput;
+    private Button nemotronButton;
     private Spinner mainModel, agentModel, codingModel, researchModel;
     private Spinner projectSpinner;
     private final ArrayList<String> models = new ArrayList<>();
@@ -300,6 +304,29 @@ private static final int PICK_PHONE_FILE = 502;
         page.addView(export);
         export.setOnClickListener(v -> exportProject());
 
+
+        section("NVIDIA NEMOTRON — CONNECTION TEST");
+
+        page.addView(text(
+            "Testing nvidia/nemotron-3-ultra-550b-a55b. "
+            + "The response appears as the model generates it.",
+            12
+        ));
+
+        nemotronPrompt = edit(
+            "Ask Nemotron a question or give it a coding task...", 4);
+        page.addView(nemotronPrompt);
+
+        nemotronButton = button("Test Nemotron (Streaming)");
+        page.addView(nemotronButton);
+        nemotronButton.setOnClickListener(v ->
+            testNemotronStreaming(nemotronPrompt.getText().toString()));
+
+        nemotronOutput = text(
+            "Nemotron's streaming response will appear here.", 13);
+        nemotronOutput.setTextIsSelectable(true);
+        page.addView(nemotronOutput);
+
         section("OMNI AI TEAM CHAT");
         EditText teamPrompt = edit(
             "Describe a task for Main AI and its specialist team...", 3);
@@ -465,6 +492,220 @@ private static final int PICK_PHONE_FILE = 502;
             .putString("coding", selected(codingModel))
             .putString("research", selected(researchModel)).apply();
         show("AI team saved.");
+    }
+
+
+    // ---------------------------------------------------------
+    // NVIDIA Nemotron 3 Ultra streaming connection test
+    // ---------------------------------------------------------
+
+    private void testNemotronStreaming(String prompt) {
+        final String question = prompt == null ? "" : prompt.trim();
+
+        if (question.isEmpty()) {
+            show("Enter a question or coding task first.");
+            return;
+        }
+
+        final String key = getEncryptedKey();
+
+        if (key.isEmpty()) {
+            show("Save your NVIDIA API key first.");
+            return;
+        }
+
+        if (nemotronButton != null) {
+            nemotronButton.setEnabled(false);
+        }
+
+        if (nemotronOutput != null) {
+            nemotronOutput.setText("Connecting to NVIDIA Nemotron...\n");
+        }
+
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+
+            try {
+                String model = "nvidia/nemotron-3-ultra-550b-a55b";
+
+                JSONObject body = new JSONObject();
+                body.put("model", model);
+
+                JSONArray messages = new JSONArray();
+                messages.put(new JSONObject()
+                    .put("role", "user")
+                    .put("content", question));
+
+                body.put("messages", messages);
+                body.put("temperature", 1.0);
+                body.put("top_p", 0.95);
+                body.put("max_tokens", 16384);
+                body.put("stream", true);
+
+                body.put("extra_body", new JSONObject().put(
+                    "chat_template_kwargs",
+                    new JSONObject().put("enable_thinking", true)
+                ));
+
+                URL url = new URL(
+                    BASE + "/chat/completions"
+                );
+
+                connection = (HttpURLConnection)
+                    url.openConnection();
+
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(30000);
+                connection.setReadTimeout(240000);
+                connection.setDoOutput(true);
+
+                connection.setRequestProperty(
+                    "Authorization", "Bearer " + key);
+
+                connection.setRequestProperty(
+                    "Content-Type", "application/json");
+
+                connection.setRequestProperty(
+                    "Accept", "text/event-stream");
+
+                try (OutputStream stream = connection.getOutputStream()) {
+                    stream.write(
+                        body.toString().getBytes(StandardCharsets.UTF_8)
+                    );
+                    stream.flush();
+                }
+
+                int code = connection.getResponseCode();
+
+                if (code < 200 || code >= 300) {
+                    InputStream errorStream =
+                        connection.getErrorStream();
+
+                    ByteArrayOutputStream errorBytes =
+                        new ByteArrayOutputStream();
+
+                    if (errorStream != null) {
+                        try (InputStream in = errorStream) {
+                            byte[] buffer = new byte[4096];
+                            int count;
+
+                            while ((count = in.read(buffer)) != -1) {
+                                errorBytes.write(buffer, 0, count);
+                            }
+                        }
+                    }
+
+                    throw new Exception(
+                        "NVIDIA API HTTP " + code + ": "
+                        + errorBytes.toString("UTF-8")
+                    );
+                }
+
+                StringBuilder answer = new StringBuilder();
+
+                try (BufferedReader reader =
+                    new BufferedReader(
+                        new InputStreamReader(
+                            connection.getInputStream(),
+                            StandardCharsets.UTF_8))) {
+
+                    String line;
+
+                    while ((line = reader.readLine()) != null) {
+                        if (!line.startsWith("data:")) {
+                            continue;
+                        }
+
+                        String data = line.substring(5).trim();
+
+                        if (data.isEmpty()) continue;
+                        if ("[DONE]".equals(data)) break;
+
+                        JSONObject event;
+
+                        try {
+                            event = new JSONObject(data);
+                        } catch (Exception ignored) {
+                            continue;
+                        }
+
+                        JSONArray choices =
+                            event.optJSONArray("choices");
+
+                        if (choices == null || choices.length() == 0) {
+                            continue;
+                        }
+
+                        JSONObject choice =
+                            choices.optJSONObject(0);
+
+                        if (choice == null) continue;
+
+                        JSONObject delta =
+                            choice.optJSONObject("delta");
+
+                        if (delta == null) continue;
+
+                        // Display answer text only.
+                        Object content = delta.opt("content");
+
+                        if (content instanceof String) {
+                            String piece = (String) content;
+
+                            if (!piece.isEmpty()) {
+                                answer.append(piece);
+
+                                final String visible = answer.toString();
+
+                                runOnUiThread(() -> {
+                                    if (nemotronOutput != null) {
+                                        nemotronOutput.setText(visible);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if (answer.length() == 0) {
+                    throw new Exception(
+                        "The stream connected, but no answer text "
+                        + "was received. Try again or check the "
+                        + "model endpoint response."
+                    );
+                }
+
+                runOnUiThread(() ->
+                    show("Nemotron finished responding."));
+
+            } catch (Exception e) {
+                String message = safeError(e);
+
+                runOnUiThread(() -> {
+                    if (nemotronOutput != null) {
+                        nemotronOutput.setText(
+                            "Nemotron test failed:\n" + message
+                        );
+                    }
+
+                    show(
+                        "Nemotron test failed. "
+                        + "See the response area for details."
+                    );
+                });
+
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+
+                runOnUiThread(() -> {
+                    if (nemotronButton != null) {
+                        nemotronButton.setEnabled(true);
+                    }
+                });
+            }
+        }).start();
     }
 
     private JSONObject requestJson(String address, String key, JSONObject body)
