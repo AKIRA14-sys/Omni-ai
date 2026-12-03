@@ -11,9 +11,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "generated_project"
-JAVA = (
-    APP / "app/src/main/java/com/aicodingagent/app/MainActivity.java"
-)
+JAVA = APP / "app/src/main/java/com/aicodingagent/app/MainActivity.java"
 
 IMPORTS = """
 import android.provider.DocumentsContract;
@@ -23,6 +21,7 @@ FIELDS = """
     private static final int PICK_PHONE_FILE = 502;
     private static final int PICK_PHONE_FOLDER = 503;
     private Uri grantedFolderUri = null;
+    private TextView phoneFolderInfo = null;
 """
 
 UI = r'''
@@ -46,7 +45,7 @@ UI = r'''
         page.addView(browsePhoneFolder);
         browsePhoneFolder.setOnClickListener(v -> browseGrantedFolder());
 
-        TextView phoneFolderInfo = text(
+        phoneFolderInfo = text(
             "Phone folder access is controlled by Android.",
             12
         );
@@ -66,7 +65,6 @@ METHODS = r'''
         intent.setType("*/*");
         intent.addFlags(
             Intent.FLAG_GRANT_READ_URI_PERMISSION
-            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
         startActivityForResult(intent, PICK_PHONE_FILE);
@@ -83,49 +81,63 @@ METHODS = r'''
     }
 
     private void updatePhoneFolderLabel(TextView label) {
+        if (label == null) return;
+
         String saved = prefs.getString("phone_folder_uri", "");
 
         if (saved.isEmpty()) {
             label.setText("No phone folder has been selected.");
-            return;
+        } else {
+            label.setText(
+                "A phone folder has been selected. "
+                + "You can browse it below."
+            );
         }
-
-        label.setText(
-            "A phone folder has been selected. "
-            + "You can browse it below."
-        );
     }
 
     private void restorePhoneFolderPermission() {
         String saved = prefs.getString("phone_folder_uri", "");
+
         if (saved.isEmpty()) return;
 
         try {
-            grantedFolderUri = Uri.parse(saved);
-            getContentResolver().takePersistableUriPermission(
-                grantedFolderUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            );
+            Uri savedUri = Uri.parse(saved);
+
+            for (android.content.UriPermission permission :
+                    getContentResolver().getPersistedUriPermissions()) {
+
+                if (permission.getUri().equals(savedUri)
+                        && permission.isReadPermission()) {
+                    grantedFolderUri = savedUri;
+                    return;
+                }
+            }
+
+            grantedFolderUri = null;
+
         } catch (Exception ignored) {
             grantedFolderUri = null;
         }
     }
 
     private void browseGrantedFolder() {
-        String saved = prefs.getString("phone_folder_uri", "");
+        if (grantedFolderUri == null) {
+            String saved = prefs.getString("phone_folder_uri", "");
 
-        if (saved.isEmpty()) {
-            show("Choose a phone folder first.");
+            if (saved.isEmpty()) {
+                show("Choose a phone folder first.");
+                return;
+            }
+
+            restorePhoneFolderPermission();
+        }
+
+        if (grantedFolderUri == null) {
+            show("Folder permission is unavailable. Select the folder again.");
             return;
         }
 
-        try {
-            grantedFolderUri = Uri.parse(saved);
-            browsePhoneFolder(grantedFolderUri, "Selected phone folder");
-        } catch (Exception e) {
-            show("Could not open the selected folder: " + safeError(e));
-        }
+        browsePhoneFolder(grantedFolderUri, "Selected phone folder");
     }
 
     private String getDocumentName(Uri uri) {
@@ -170,7 +182,7 @@ METHODS = r'''
     }
 
     private void importPhoneFile(Uri uri) {
-        if (currentProject.isEmpty()) {
+        if (currentProject == null || currentProject.isEmpty()) {
             show("Create or select a project before importing files.");
             return;
         }
@@ -193,7 +205,8 @@ METHODS = r'''
                     );
                 }
 
-                InputStream input = getContentResolver().openInputStream(uri);
+                InputStream input =
+                    getContentResolver().openInputStream(uri);
 
                 if (input == null) {
                     throw new Exception("Android could not open this file.");
@@ -202,7 +215,8 @@ METHODS = r'''
                 long total = 0;
 
                 try (InputStream in = input;
-                     OutputStream out = new FileOutputStream(destination)) {
+                     OutputStream out =
+                         new FileOutputStream(destination)) {
 
                     byte[] buffer = new byte[8192];
                     int count;
@@ -242,7 +256,8 @@ METHODS = r'''
         }
 
         try {
-            String documentId = DocumentsContract.getDocumentId(folderUri);
+            String documentId =
+                DocumentsContract.getDocumentId(folderUri);
 
             Uri childrenUri =
                 DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -280,8 +295,7 @@ METHODS = r'''
                         DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
 
                     names.add(
-                        (isDirectory ? "📁 " : "📄 ")
-                        + name
+                        (isDirectory ? "📁 " : "📄 ") + name
                     );
 
                     uris.add(
@@ -308,7 +322,8 @@ METHODS = r'''
                 .setTitle(folderName)
                 .setItems(items, (dialog, which) -> {
                     Uri selectedUri = uris.get(which);
-                    String selectedName = names.get(which).substring(2);
+                    String selectedName =
+                        names.get(which).substring(2);
 
                     if (directories.get(which)) {
                         browsePhoneFolder(
@@ -338,6 +353,7 @@ METHODS = r'''
 
 '''
 
+
 def replace_once(source, old, new, description):
     count = source.count(old)
 
@@ -355,7 +371,14 @@ def main():
     if not JAVA.exists():
         raise RuntimeError(
             "The existing Stage 3 MainActivity.java was not found. "
-            "Do not run this update on an empty generated_project folder."
+            "The previous Stage 3 project files must remain in the repository."
+        )
+
+    gradle = APP / "app/build.gradle"
+
+    if not gradle.exists():
+        raise RuntimeError(
+            "The existing Android app/build.gradle file was not found."
         )
 
     source = JAVA.read_text(encoding="utf-8")
@@ -380,11 +403,17 @@ def main():
         "phone access fields"
     )
 
+    # The double-quoted Python string here is intentional.
+    # It safely contains the apostrophe in Omni AI's.
+    ui_anchor = (
+        "        page.addView(text(\"Files are stored in "
+        "Omni AI's private app storage.\", 12));"
+    )
+
     source = replace_once(
         source,
-        '        page.addView(text("Files are stored in Omni AI\\'s private app storage.", 12));',
-        '        page.addView(text("Files are stored in Omni AI\\'s private app storage.", 12));\n'
-        + UI,
+        ui_anchor,
+        ui_anchor + "\n" + UI,
         "phone access controls"
     )
 
@@ -398,30 +427,34 @@ def main():
         "phone access methods"
     )
 
-    source = replace_once(
-        source,
+    old_result_handler = (
         "    @Override protected void onActivityResult(\n"
         "        int requestCode, int resultCode, Intent data) {\n"
         "        super.onActivityResult(requestCode, resultCode, data);\n"
         "        if (requestCode != CREATE_ZIP || resultCode != RESULT_OK ||\n"
         "            data == null || data.getData() == null) return;\n\n"
-        "        Uri uri = data.getData();",
-        """    @Override protected void onActivityResult(
+        "        Uri uri = data.getData();"
+    )
+
+    new_result_handler = """    @Override protected void onActivityResult(
         int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (resultCode != RESULT_OK || data == null || data.getData() == null)
-            return;
+        if (resultCode != RESULT_OK || data == null
+                || data.getData() == null) return;
 
         Uri uri = data.getData();
 
         if (requestCode == PICK_PHONE_FILE) {
             int flags = data.getFlags()
-                & (Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                & Intent.FLAG_GRANT_READ_URI_PERMISSION;
 
             try {
-                getContentResolver().takePersistableUriPermission(uri, flags);
+                if (flags != 0) {
+                    getContentResolver().takePersistableUriPermission(
+                        uri, flags
+                    );
+                }
             } catch (Exception ignored) {}
 
             importPhoneFile(uri);
@@ -434,14 +467,21 @@ def main():
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
 
             try {
+                if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+                    throw new Exception("Android did not grant read access.");
+                }
+
                 getContentResolver().takePersistableUriPermission(uri, flags);
+
                 grantedFolderUri = uri;
 
                 prefs.edit()
                     .putString("phone_folder_uri", uri.toString())
                     .apply();
 
+                updatePhoneFolderLabel(phoneFolderInfo);
                 show("Phone folder permission saved.");
+
             } catch (Exception e) {
                 show("Could not save folder permission: " + safeError(e));
             }
@@ -450,11 +490,15 @@ def main():
         }
 
         if (requestCode != CREATE_ZIP) return;
-""",
+"""
+
+    source = replace_once(
+        source,
+        old_result_handler,
+        new_result_handler,
         "document picker result handling"
     )
 
-    # Restore the saved folder permission when the app starts.
     source = replace_once(
         source,
         "        prefs = getSharedPreferences(PREF, MODE_PRIVATE);\n"
@@ -465,29 +509,31 @@ def main():
         "restore folder permission"
     )
 
-    # Bump the generated Android app version.
-    gradle = APP / "app/build.gradle"
-
-    if gradle.exists():
-        gradle_text = gradle.read_text(encoding="utf-8")
-        gradle_text = gradle_text.replace(
-            "versionCode 3", "versionCode 4"
-        ).replace(
-            "versionName '1.2'", "versionName '1.3'"
-        )
-        gradle.write_text(gradle_text, encoding="utf-8")
-
-    # Mark the updated source so the patch cannot be applied twice.
-    source = source.replace(
+    # Mark the Java source so this update cannot be applied twice.
+    source = replace_once(
+        source,
         "public class MainActivity extends Activity {",
         "public class MainActivity extends Activity {\n"
         "    // OMNI_PHONE_ACCESS_STAGE_3_1",
-        1
+        "Stage 3.1 marker"
     )
 
-    JAVA.write_text(source, encoding="utf-8")
+    # Update the Android version.
+    gradle_text = gradle.read_text(encoding="utf-8")
 
-    # Remove generated Gradle caches and build outputs from the repository.
+    gradle_text = gradle_text.replace(
+        "versionCode 3",
+        "versionCode 4"
+    ).replace(
+        "versionName '1.2'",
+        "versionName '1.3'"
+    )
+
+    # Save the modified files only after all source replacements succeeded.
+    JAVA.write_text(source, encoding="utf-8")
+    gradle.write_text(gradle_text, encoding="utf-8")
+
+    # Remove generated Gradle caches and build outputs.
     for folder in (
         APP / ".gradle",
         APP / "build",
@@ -505,10 +551,10 @@ def main():
         encoding="utf-8"
     )
 
-    print("Omni AI Stage 3.1 phone-file access update completed.")
-    print("Android file picker: added.")
-    print("Android folder picker: added.")
-    print("Persistent folder permission: added.")
+    print("Omni AI Stage 3.1 update completed.")
+    print("Phone file picker: added.")
+    print("Phone folder picker: added.")
+    print("Persistent folder permissions: added.")
     print("Phone file import: added.")
     print("Gradle cache cleanup: completed.")
 
