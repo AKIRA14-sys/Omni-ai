@@ -26,8 +26,10 @@ public class OmniGenerationService extends Service {
 
     public static final String ACTION_START =
         "com.aicodingagent.app.GENERATE";
+
     public static final String ACTION_STOP =
         "com.aicodingagent.app.STOP_GENERATION";
+
     public static final String ACTION_UPDATE =
         "com.aicodingagent.app.GENERATION_UPDATE";
 
@@ -42,14 +44,12 @@ public class OmniGenerationService extends Service {
     private static final String KEY_ALIAS = "omni_nvidia_key";
 
     private static final int NOTIFICATION_ID = 7412;
-
-    // Maximum output requested for each NVIDIA API call.
     private static final int MAX_OUTPUT_TOKENS = 32768;
-
-    // Allows up to two additional calls if the model reaches its output limit.
     private static final int MAX_CONTINUATIONS = 2;
 
     private volatile boolean cancelled = false;
+    private volatile HttpURLConnection activeConnection;
+
     private Thread worker;
     private String conversationId = "";
 
@@ -60,18 +60,30 @@ public class OmniGenerationService extends Service {
     }
 
     @Override
-    public int onStartCommand(
-        Intent intent,
-        int flags,
-        int startId
-    ) {
+    public int onStartCommand(Intent intent, int flags, int startId) {
+
         if (intent != null &&
             ACTION_STOP.equals(intent.getAction())) {
 
             cancelled = true;
 
+            HttpURLConnection connection = activeConnection;
+            if (connection != null) {
+                connection.disconnect();
+            }
+
             if (worker != null) {
                 worker.interrupt();
+            }
+
+            String partial = getSharedPreferences(
+                PREF_GEN,
+                MODE_PRIVATE
+            ).getString("partial_" + conversationId, "");
+
+            if (!conversationId.isEmpty()) {
+                saveState("stopped", partial, partial, "");
+                broadcastUpdate();
             }
 
             stopForeground(true);
@@ -92,9 +104,7 @@ public class OmniGenerationService extends Service {
             ? "[]"
             : intent.getStringExtra("messages_json");
 
-        if (conversationId == null ||
-            conversationId.isEmpty()) {
-
+        if (conversationId == null || conversationId.isEmpty()) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -103,9 +113,7 @@ public class OmniGenerationService extends Service {
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification(
-                "Omni AI is generating your response…"
-            )
+            buildNotification("Omni AI is generating your response…")
         );
 
         saveState("running", "", "", "");
@@ -139,17 +147,13 @@ public class OmniGenerationService extends Service {
 
             JSONArray messages = new JSONArray(messagesJson);
 
-            // ChatHomeActivity already supplies a system message.
-            // Only add one here if the incoming conversation has none.
             boolean hasSystemMessage = false;
 
             for (int i = 0; i < messages.length(); i++) {
                 JSONObject message = messages.optJSONObject(i);
 
                 if (message != null &&
-                    "system".equals(
-                        message.optString("role", "")
-                    )) {
+                    "system".equals(message.optString("role", ""))) {
                     hasSystemMessage = true;
                     break;
                 }
@@ -189,10 +193,13 @@ public class OmniGenerationService extends Service {
 
                 StringBuilder currentPart = new StringBuilder();
 
+                String previousAnswer = answer.toString();
+
                 String finishReason = sendStreamingRequest(
                     key,
                     messages,
-                    currentPart
+                    currentPart,
+                    previousAnswer
                 );
 
                 if (cancelled) {
@@ -204,15 +211,19 @@ public class OmniGenerationService extends Service {
                 if ("length".equals(finishReason)) {
 
                     if (continuationCount >= MAX_CONTINUATIONS) {
+
+                        String finalPartial = answer.toString();
+
                         saveState(
                             "stopped",
-                            answer.toString(),
-                            answer.toString(),
-                            "The response reached the continuation limit. " +
+                            finalPartial,
+                            finalPartial,
+                            "The response reached its continuation limit. " +
                             "Ask Omni AI to continue if more content is needed."
                         );
 
                         broadcastUpdate();
+
                         updateNotification(
                             "Omni AI response reached its continuation limit."
                         );
@@ -223,8 +234,6 @@ public class OmniGenerationService extends Service {
 
                     continuationCount++;
 
-                    // Add the completed partial assistant response
-                    // before asking Nemotron to continue.
                     messages.put(
                         new JSONObject()
                             .put("role", "assistant")
@@ -262,10 +271,13 @@ public class OmniGenerationService extends Service {
             }
 
             if (cancelled) {
+
+                String finalPartial = answer.toString();
+
                 saveState(
                     "stopped",
-                    answer.toString(),
-                    answer.toString(),
+                    finalPartial,
+                    finalPartial,
                     ""
                 );
 
@@ -277,7 +289,8 @@ public class OmniGenerationService extends Service {
 
                 if (finalAnswer.trim().isEmpty()) {
                     throw new Exception(
-                        "Nemotron returned an empty response."
+                        "Nemotron returned an empty response. " +
+                        "Check the NVIDIA API key and try again."
                     );
                 }
 
@@ -288,33 +301,49 @@ public class OmniGenerationService extends Service {
                     ""
                 );
 
-                updateNotification(
-                    "Omni AI response completed."
-                );
-
+                updateNotification("Omni AI response completed.");
                 broadcastUpdate();
             }
 
         } catch (Exception e) {
 
-            String message = e.getMessage() == null
-                ? "Generation failed."
-                : e.getMessage();
+            if (cancelled) {
 
-            saveState(
-                "error",
-                answer.toString(),
-                "",
-                trim(message, 900)
-            );
+                String partial = getSharedPreferences(
+                    PREF_GEN,
+                    MODE_PRIVATE
+                ).getString("partial_" + conversationId, answer.toString());
 
-            updateNotification(
-                "Omni AI generation failed. Open the app for details."
-            );
+                saveState("stopped", partial, partial, "");
+                broadcastUpdate();
 
-            broadcastUpdate();
+            } else {
+
+                String partial = getSharedPreferences(
+                    PREF_GEN,
+                    MODE_PRIVATE
+                ).getString("partial_" + conversationId, answer.toString());
+
+                String message = e.getMessage() == null
+                    ? "Generation failed. Please try again."
+                    : e.getMessage();
+
+                saveState(
+                    "error",
+                    partial,
+                    "",
+                    trim(message, 1200)
+                );
+
+                updateNotification(
+                    "Omni AI generation failed. Open the app for details."
+                );
+
+                broadcastUpdate();
+            }
 
         } finally {
+            activeConnection = null;
             stopForeground(true);
             stopSelf();
         }
@@ -323,12 +352,17 @@ public class OmniGenerationService extends Service {
     private String sendStreamingRequest(
         String key,
         JSONArray messages,
-        StringBuilder answer
+        StringBuilder currentPart,
+        String previousAnswer
     ) throws Exception {
 
         HttpURLConnection connection = null;
 
         try {
+            if (cancelled) {
+                return "cancelled";
+            }
+
             JSONObject body = new JSONObject();
 
             body.put("model", MODEL);
@@ -346,9 +380,11 @@ public class OmniGenerationService extends Service {
             connection = (HttpURLConnection)
                 new URL(ENDPOINT).openConnection();
 
+            activeConnection = connection;
+
             connection.setRequestMethod("POST");
-            connection.setConnectTimeout(30000);
-            connection.setReadTimeout(300000);
+            connection.setConnectTimeout(45000);
+            connection.setReadTimeout(180000);
             connection.setDoOutput(true);
 
             connection.setRequestProperty(
@@ -358,7 +394,7 @@ public class OmniGenerationService extends Service {
 
             connection.setRequestProperty(
                 "Content-Type",
-                "application/json"
+                "application/json; charset=UTF-8"
             );
 
             connection.setRequestProperty(
@@ -366,11 +402,20 @@ public class OmniGenerationService extends Service {
                 "text/event-stream"
             );
 
+            connection.setRequestProperty(
+                "Cache-Control",
+                "no-cache"
+            );
+
             try (OutputStream out = connection.getOutputStream()) {
                 out.write(
                     body.toString().getBytes(StandardCharsets.UTF_8)
                 );
                 out.flush();
+            }
+
+            if (cancelled) {
+                return "cancelled";
             }
 
             int responseCode = connection.getResponseCode();
@@ -389,6 +434,12 @@ public class OmniGenerationService extends Service {
                 );
             }
 
+            if (stream == null) {
+                throw new Exception(
+                    "NVIDIA returned an empty response stream."
+                );
+            }
+
             String finishReason = "";
             boolean receivedDone = false;
 
@@ -402,8 +453,7 @@ public class OmniGenerationService extends Service {
             ) {
                 String line;
 
-                while ((line = reader.readLine()) != null &&
-                    !cancelled) {
+                while ((line = reader.readLine()) != null && !cancelled) {
 
                     if (!line.startsWith("data:")) {
                         continue;
@@ -426,13 +476,11 @@ public class OmniGenerationService extends Service {
                         JSONArray choices =
                             event.optJSONArray("choices");
 
-                        if (choices == null ||
-                            choices.length() == 0) {
+                        if (choices == null || choices.length() == 0) {
                             continue;
                         }
 
-                        JSONObject choice =
-                            choices.optJSONObject(0);
+                        JSONObject choice = choices.optJSONObject(0);
 
                         if (choice == null) {
                             continue;
@@ -457,11 +505,17 @@ public class OmniGenerationService extends Service {
                             delta.optString("content", "");
 
                         if (!piece.isEmpty()) {
-                            answer.append(piece);
+
+                            currentPart.append(piece);
+
+                            // Save the previous completed chunks plus the
+                            // current stream chunk exactly once.
+                            String visibleAnswer =
+                                previousAnswer + currentPart.toString();
 
                             saveState(
                                 "running",
-                                getCurrentAnswer(answer),
+                                visibleAnswer,
                                 "",
                                 ""
                             );
@@ -482,12 +536,11 @@ public class OmniGenerationService extends Service {
             if (!receivedDone) {
                 throw new Exception(
                     "The NVIDIA response stream ended unexpectedly. " +
-                    "Your partial response has been preserved."
+                    "Your partial response has been preserved. " +
+                    "Please try again."
                 );
             }
 
-            // Some compatible streaming endpoints omit the final
-            // finish_reason. Treat [DONE] without a reason as complete.
             if (finishReason.isEmpty()) {
                 finishReason = "stop";
             }
@@ -498,22 +551,15 @@ public class OmniGenerationService extends Service {
             if (connection != null) {
                 connection.disconnect();
             }
+
+            if (activeConnection == connection) {
+                activeConnection = null;
+            }
         }
     }
 
-    private String getCurrentAnswer(StringBuilder currentPart) {
-        String existing = getSharedPreferences(
-            PREF_GEN,
-            MODE_PRIVATE
-        ).getString(
-            "partial_" + conversationId,
-            ""
-        );
-
-        return existing + currentPart.toString();
-    }
-
     private String readAll(InputStream in) throws Exception {
+
         if (in == null) {
             return "";
         }
@@ -558,6 +604,7 @@ public class OmniGenerationService extends Service {
     }
 
     private void broadcastUpdate() {
+
         Intent update = new Intent(ACTION_UPDATE);
 
         update.setPackage(getPackageName());
@@ -604,10 +651,7 @@ public class OmniGenerationService extends Service {
 
         Notification.Builder builder =
             Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(
-                    this,
-                    "omni_generation"
-                )
+                ? new Notification.Builder(this, "omni_generation")
                 : new Notification.Builder(this);
 
         builder
@@ -630,6 +674,7 @@ public class OmniGenerationService extends Service {
     }
 
     private void updateNotification(String message) {
+
         NotificationManager manager =
             (NotificationManager) getSystemService(
                 NOTIFICATION_SERVICE
@@ -644,6 +689,7 @@ public class OmniGenerationService extends Service {
     }
 
     private void createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= 26) {
 
             NotificationChannel channel =
@@ -669,13 +715,14 @@ public class OmniGenerationService extends Service {
     }
 
     private String getNvidiaKey() {
+
         try {
             String stored = getSharedPreferences(
                 PREF_SECURE,
                 MODE_PRIVATE
             ).getString("key", "");
 
-            if (stored.isEmpty()) {
+            if (stored == null || stored.isEmpty()) {
                 return "";
             }
 
@@ -746,6 +793,7 @@ public class OmniGenerationService extends Service {
     }
 
     private String trim(String value, int max) {
+
         if (value == null) {
             return "";
         }
