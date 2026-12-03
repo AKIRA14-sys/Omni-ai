@@ -127,10 +127,14 @@ def main():
                 body.put("max_tokens", 16384);
                 body.put("stream", true);
 
-                body.put("extra_body", new JSONObject().put(
+                // IMPORTANT:
+                // The Python SDK's extra_body is only a client-side helper.
+                // For direct Java HTTP requests, send this parameter at
+                // the top level of the JSON request body.
+                body.put(
                     "chat_template_kwargs",
                     new JSONObject().put("enable_thinking", true)
-                ));
+                );
 
                 URL url = new URL(
                     BASE + "/chat/completions"
