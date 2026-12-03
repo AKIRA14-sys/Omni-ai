@@ -74,9 +74,30 @@ public class OmniGenerationService extends Service {
             String key = getNvidiaKey();
             if (key.isEmpty()) throw new Exception("No NVIDIA API key is saved. Open Settings and add it.");
 
+            JSONArray incoming = new JSONArray(messagesJson);
+
+            // Strong system prompt so the model stops using *, #, -, etc.
+            JSONObject systemMsg = new JSONObject();
+            systemMsg.put("role", "system");
+            systemMsg.put("content",
+                "You are Omni AI, a practical coding assistant. " +
+                "CRITICAL RULES YOU MUST FOLLOW: " +
+                "1. Never use Markdown formatting. Do not use asterisks (*), double asterisks, hashes (#), dashes for lists (-), or decorative lines (---). " +
+                "2. Write answers in plain clean sentences and short paragraphs only. " +
+                "3. When you need to show code, put ONLY pure code inside triple-backtick fences like ```java then the code then ```. " +
+                "4. Outside of code fences never use *, #, -, or any Markdown symbols. " +
+                "5. Be clear, direct and helpful. Prefer short paragraphs over long walls of text."
+            );
+
+            JSONArray messages = new JSONArray();
+            messages.put(systemMsg);
+            for (int i = 0; i < incoming.length(); i++) {
+                messages.put(incoming.get(i));
+            }
+
             JSONObject body = new JSONObject();
             body.put("model", MODEL);
-            body.put("messages", new JSONArray(messagesJson));
+            body.put("messages", messages);
             body.put("temperature", 0.2);
             body.put("top_p", 0.9);
             body.put("max_tokens", 4096);
