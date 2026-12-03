@@ -26,10 +26,8 @@ public class OmniGenerationService extends Service {
 
     public static final String ACTION_START =
         "com.aicodingagent.app.GENERATE";
-
     public static final String ACTION_STOP =
         "com.aicodingagent.app.STOP_GENERATION";
-
     public static final String ACTION_UPDATE =
         "com.aicodingagent.app.GENERATION_UPDATE";
 
@@ -45,14 +43,13 @@ public class OmniGenerationService extends Service {
 
     private static final int NOTIFICATION_ID = 7412;
 
-    // Maximum output tokens for each NVIDIA request.
+    // Maximum output requested for each NVIDIA API call.
     private static final int MAX_OUTPUT_TOKENS = 32768;
 
-    // Initial request plus up to two automatic continuation requests.
+    // Allows up to two additional calls if the model reaches its output limit.
     private static final int MAX_CONTINUATIONS = 2;
 
     private volatile boolean cancelled = false;
-
     private Thread worker;
     private String conversationId = "";
 
@@ -63,8 +60,11 @@ public class OmniGenerationService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-
+    public int onStartCommand(
+        Intent intent,
+        int flags,
+        int startId
+    ) {
         if (intent != null &&
             ACTION_STOP.equals(intent.getAction())) {
 
@@ -92,7 +92,9 @@ public class OmniGenerationService extends Service {
             ? "[]"
             : intent.getStringExtra("messages_json");
 
-        if (conversationId == null || conversationId.isEmpty()) {
+        if (conversationId == null ||
+            conversationId.isEmpty()) {
+
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -101,7 +103,9 @@ public class OmniGenerationService extends Service {
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Omni AI is generating your response…")
+            buildNotification(
+                "Omni AI is generating your response…"
+            )
         );
 
         saveState("running", "", "", "");
@@ -125,7 +129,6 @@ public class OmniGenerationService extends Service {
         StringBuilder answer = new StringBuilder();
 
         try {
-
             String key = getNvidiaKey();
 
             if (key.isEmpty()) {
@@ -134,109 +137,131 @@ public class OmniGenerationService extends Service {
                 );
             }
 
-            JSONArray incoming = new JSONArray(messagesJson);
+            JSONArray messages = new JSONArray(messagesJson);
 
-            JSONObject systemMessage = new JSONObject();
-            systemMessage.put("role", "system");
+            // ChatHomeActivity already supplies a system message.
+            // Only add one here if the incoming conversation has none.
+            boolean hasSystemMessage = false;
 
-            systemMessage.put(
-                "content",
-                "You are Omni AI, a helpful expert assistant and software engineering assistant. " +
-                "Use standard Markdown formatting whenever it improves readability. " +
-                "Use #, ## and ### for headings. Use **bold** and *italic* for emphasis. " +
-                "Use - for bullet lists and numbered lists for ordered steps. " +
-                "Use --- for horizontal separators when appropriate. " +
-                "Put programming code inside fenced Markdown code blocks and include the language name, " +
-                "for example ```java or ```python. " +
-                "Keep code blocks separate from explanatory paragraphs. " +
-                "When asked for a complete replacement file, provide the entire file, not fragments. " +
-                "Do not claim to have edited the user's repository or device unless that action actually happened. " +
-                "Be accurate, clear, and practical."
-            );
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject message = messages.optJSONObject(i);
 
-            JSONArray messages = new JSONArray();
-            messages.put(systemMessage);
+                if (message != null &&
+                    "system".equals(
+                        message.optString("role", "")
+                    )) {
+                    hasSystemMessage = true;
+                    break;
+                }
+            }
 
-            for (int i = 0; i < incoming.length(); i++) {
-                messages.put(incoming.get(i));
+            if (!hasSystemMessage) {
+                JSONObject systemMessage = new JSONObject();
+
+                systemMessage.put("role", "system");
+                systemMessage.put(
+                    "content",
+                    "You are Omni AI, a helpful expert assistant and software engineering assistant. " +
+                    "Use standard Markdown formatting whenever it improves readability. " +
+                    "Use #, ## and ### for headings. Use **bold** and *italic* for emphasis. " +
+                    "Use - for bullet lists and numbered lists for ordered steps. " +
+                    "Use --- for horizontal separators when appropriate. " +
+                    "Put programming code inside fenced Markdown code blocks and include the language name. " +
+                    "When asked for a complete replacement file, provide the entire file, not fragments. " +
+                    "Do not claim to have edited the user's repository or device unless that action actually happened. " +
+                    "Be accurate, clear, and practical."
+                );
+
+                JSONArray updated = new JSONArray();
+                updated.put(systemMessage);
+
+                for (int i = 0; i < messages.length(); i++) {
+                    updated.put(messages.get(i));
+                }
+
+                messages = updated;
             }
 
             int continuationCount = 0;
-            boolean finished = false;
+            boolean completed = false;
 
-            while (!finished && !cancelled) {
+            while (!cancelled && !completed) {
+
+                StringBuilder currentPart = new StringBuilder();
 
                 String finishReason = sendStreamingRequest(
                     key,
                     messages,
-                    answer
+                    currentPart
                 );
 
                 if (cancelled) {
                     break;
                 }
 
+                answer.append(currentPart);
+
                 if ("length".equals(finishReason)) {
 
                     if (continuationCount >= MAX_CONTINUATIONS) {
-
-                        answer.append(
-                            "\n\n> **Response limit reached:** Omni AI used its automatic continuation allowance. " +
-                            "Ask it to continue if more content is needed."
+                        saveState(
+                            "stopped",
+                            answer.toString(),
+                            answer.toString(),
+                            "The response reached the continuation limit. " +
+                            "Ask Omni AI to continue if more content is needed."
                         );
 
-                        finished = true;
+                        broadcastUpdate();
+                        updateNotification(
+                            "Omni AI response reached its continuation limit."
+                        );
+
+                        completed = true;
                         break;
                     }
 
                     continuationCount++;
 
+                    // Add the completed partial assistant response
+                    // before asking Nemotron to continue.
+                    messages.put(
+                        new JSONObject()
+                            .put("role", "assistant")
+                            .put("content", currentPart.toString())
+                    );
+
+                    messages.put(
+                        new JSONObject()
+                            .put("role", "user")
+                            .put(
+                                "content",
+                                "Continue exactly where your previous response stopped. " +
+                                "Do not repeat the previous text. " +
+                                "Finish the remaining answer, code, or file completely. " +
+                                "Preserve the same format and structure."
+                            )
+                    );
+
+                    saveState(
+                        "running",
+                        answer.toString(),
+                        "",
+                        ""
+                    );
+
+                    broadcastUpdate();
+
                     updateNotification(
-                        "Continuing response (" +
-                        continuationCount + "/" +
-                        MAX_CONTINUATIONS + ")…"
+                        "Omni AI is continuing your response…"
                     );
-
-                    // Give the model its complete previous answer
-                    // so it can continue from where it stopped.
-                    JSONObject assistantMessage = new JSONObject();
-                    assistantMessage.put("role", "assistant");
-                    assistantMessage.put("content", answer.toString());
-                    messages.put(assistantMessage);
-
-                    JSONObject continuationMessage = new JSONObject();
-                    continuationMessage.put("role", "user");
-
-                    continuationMessage.put(
-                        "content",
-                        "Continue exactly where your previous response stopped. " +
-                        "Do not repeat the previous response. " +
-                        "Continue the unfinished explanation or code, " +
-                        "preserving the same formatting and structure. " +
-                        "If you were writing a complete file, finish that file."
-                    );
-
-                    messages.put(continuationMessage);
-
-                    continue;
-                }
-
-                if ("stop".equals(finishReason) ||
-                    finishReason.isEmpty()) {
-
-                    finished = true;
 
                 } else {
-
-                    throw new Exception(
-                        "NVIDIA ended generation unexpectedly. Finish reason: " +
-                        finishReason
-                    );
+                    completed = true;
                 }
             }
 
             if (cancelled) {
-
                 saveState(
                     "stopped",
                     answer.toString(),
@@ -246,12 +271,20 @@ public class OmniGenerationService extends Service {
 
                 broadcastUpdate();
 
-            } else {
+            } else if (completed) {
+
+                String finalAnswer = answer.toString();
+
+                if (finalAnswer.trim().isEmpty()) {
+                    throw new Exception(
+                        "Nemotron returned an empty response."
+                    );
+                }
 
                 saveState(
                     "complete",
-                    answer.toString(),
-                    answer.toString(),
+                    finalAnswer,
+                    finalAnswer,
                     ""
                 );
 
@@ -282,7 +315,6 @@ public class OmniGenerationService extends Service {
             broadcastUpdate();
 
         } finally {
-
             stopForeground(true);
             stopSelf();
         }
@@ -297,17 +329,13 @@ public class OmniGenerationService extends Service {
         HttpURLConnection connection = null;
 
         try {
-
             JSONObject body = new JSONObject();
 
             body.put("model", MODEL);
             body.put("messages", messages);
             body.put("temperature", 0.2);
             body.put("top_p", 0.9);
-
-            // Increased from 4096 to 32768.
             body.put("max_tokens", MAX_OUTPUT_TOKENS);
-
             body.put("stream", true);
 
             body.put(
@@ -339,11 +367,9 @@ public class OmniGenerationService extends Service {
             );
 
             try (OutputStream out = connection.getOutputStream()) {
-
                 out.write(
                     body.toString().getBytes(StandardCharsets.UTF_8)
                 );
-
                 out.flush();
             }
 
@@ -355,12 +381,11 @@ public class OmniGenerationService extends Service {
                     : connection.getErrorStream();
 
             if (responseCode < 200 || responseCode >= 300) {
-
                 String error = readAll(stream);
 
                 throw new Exception(
                     "NVIDIA HTTP " + responseCode + ": " +
-                    trim(error, 900)
+                    trim(error, 1200)
                 );
             }
 
@@ -375,11 +400,10 @@ public class OmniGenerationService extends Service {
                     )
                 )
             ) {
-
                 String line;
 
                 while ((line = reader.readLine()) != null &&
-                       !cancelled) {
+                    !cancelled) {
 
                     if (!line.startsWith("data:")) {
                         continue;
@@ -397,7 +421,6 @@ public class OmniGenerationService extends Service {
                     }
 
                     try {
-
                         JSONObject event = new JSONObject(data);
 
                         JSONArray choices =
@@ -420,7 +443,6 @@ public class OmniGenerationService extends Service {
 
                         if (!reason.isEmpty() &&
                             !"null".equals(reason)) {
-
                             finishReason = reason;
                         }
 
@@ -435,12 +457,11 @@ public class OmniGenerationService extends Service {
                             delta.optString("content", "");
 
                         if (!piece.isEmpty()) {
-
                             answer.append(piece);
 
                             saveState(
                                 "running",
-                                answer.toString(),
+                                getCurrentAnswer(answer),
                                 "",
                                 ""
                             );
@@ -449,7 +470,7 @@ public class OmniGenerationService extends Service {
                         }
 
                     } catch (JSONException ignored) {
-                        // Ignore malformed or non-JSON SSE events.
+                        // Ignore non-JSON SSE event lines.
                     }
                 }
             }
@@ -458,26 +479,41 @@ public class OmniGenerationService extends Service {
                 return "cancelled";
             }
 
-            if (finishReason.isEmpty() && !receivedDone) {
-
+            if (!receivedDone) {
                 throw new Exception(
-                    "The NVIDIA stream ended before completion was confirmed. " +
+                    "The NVIDIA response stream ended unexpectedly. " +
                     "Your partial response has been preserved."
                 );
+            }
+
+            // Some compatible streaming endpoints omit the final
+            // finish_reason. Treat [DONE] without a reason as complete.
+            if (finishReason.isEmpty()) {
+                finishReason = "stop";
             }
 
             return finishReason;
 
         } finally {
-
             if (connection != null) {
                 connection.disconnect();
             }
         }
     }
 
-    private String readAll(InputStream in) throws Exception {
+    private String getCurrentAnswer(StringBuilder currentPart) {
+        String existing = getSharedPreferences(
+            PREF_GEN,
+            MODE_PRIVATE
+        ).getString(
+            "partial_" + conversationId,
+            ""
+        );
 
+        return existing + currentPart.toString();
+    }
+
+    private String readAll(InputStream in) throws Exception {
         if (in == null) {
             return "";
         }
@@ -492,7 +528,6 @@ public class OmniGenerationService extends Service {
                 )
             )
         ) {
-
             String line;
 
             while ((line = reader.readLine()) != null) {
@@ -509,7 +544,6 @@ public class OmniGenerationService extends Service {
         String result,
         String error
     ) {
-
         getSharedPreferences(PREF_GEN, MODE_PRIVATE)
             .edit()
             .putString("status_" + conversationId, status)
@@ -524,15 +558,10 @@ public class OmniGenerationService extends Service {
     }
 
     private void broadcastUpdate() {
-
         Intent update = new Intent(ACTION_UPDATE);
 
         update.setPackage(getPackageName());
-
-        update.putExtra(
-            "conversation_id",
-            conversationId
-        );
+        update.putExtra("conversation_id", conversationId);
 
         sendBroadcast(update);
     }
@@ -575,7 +604,10 @@ public class OmniGenerationService extends Service {
 
         Notification.Builder builder =
             Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, "omni_generation")
+                ? new Notification.Builder(
+                    this,
+                    "omni_generation"
+                )
                 : new Notification.Builder(this);
 
         builder
@@ -598,13 +630,12 @@ public class OmniGenerationService extends Service {
     }
 
     private void updateNotification(String message) {
-
         NotificationManager manager =
-            (NotificationManager)
-                getSystemService(NOTIFICATION_SERVICE);
+            (NotificationManager) getSystemService(
+                NOTIFICATION_SERVICE
+            );
 
         if (manager != null) {
-
             manager.notify(
                 NOTIFICATION_ID,
                 buildNotification(message)
@@ -613,7 +644,6 @@ public class OmniGenerationService extends Service {
     }
 
     private void createNotificationChannel() {
-
         if (Build.VERSION.SDK_INT >= 26) {
 
             NotificationChannel channel =
@@ -628,8 +658,9 @@ public class OmniGenerationService extends Service {
             );
 
             NotificationManager manager =
-                (NotificationManager)
-                    getSystemService(NOTIFICATION_SERVICE);
+                (NotificationManager) getSystemService(
+                    NOTIFICATION_SERVICE
+                );
 
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -638,9 +669,7 @@ public class OmniGenerationService extends Service {
     }
 
     private String getNvidiaKey() {
-
         try {
-
             String stored = getSharedPreferences(
                 PREF_SECURE,
                 MODE_PRIVATE
@@ -664,25 +693,18 @@ public class OmniGenerationService extends Service {
                 getSecretKey(),
                 new GCMParameterSpec(
                     128,
-                    Base64.decode(
-                        parts[0],
-                        Base64.NO_WRAP
-                    )
+                    Base64.decode(parts[0], Base64.NO_WRAP)
                 )
             );
 
             return new String(
                 cipher.doFinal(
-                    Base64.decode(
-                        parts[1],
-                        Base64.NO_WRAP
-                    )
+                    Base64.decode(parts[1], Base64.NO_WRAP)
                 ),
                 StandardCharsets.UTF_8
             );
 
         } catch (Exception e) {
-
             return "";
         }
     }
@@ -695,16 +717,16 @@ public class OmniGenerationService extends Service {
         keyStore.load(null);
 
         if (keyStore.containsAlias(KEY_ALIAS)) {
-
-            return (SecretKey)
-                keyStore.getKey(KEY_ALIAS, null);
+            return (SecretKey) keyStore.getKey(
+                KEY_ALIAS,
+                null
+            );
         }
 
-        KeyGenerator generator =
-            KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES,
-                "AndroidKeyStore"
-            );
+        KeyGenerator generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        );
 
         generator.init(
             new KeyGenParameterSpec.Builder(
@@ -724,7 +746,6 @@ public class OmniGenerationService extends Service {
     }
 
     private String trim(String value, int max) {
-
         if (value == null) {
             return "";
         }
