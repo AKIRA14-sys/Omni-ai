@@ -1,3 +1,4 @@
+
 package com.aicodingagent.app;
 
 import android.app.*;
@@ -31,8 +32,9 @@ public class MainActivity extends Activity {
     private static final String BASE = "https://integrate.api.nvidia.com/v1";
     private static final int CREATE_ZIP = 501;
     private static final long MAX_FILE_SIZE = 1024 * 1024;
-private static final int PICK_PHONE_FILE = 502;
+    private static final int PICK_PHONE_FILE = 502;
     private static final int PICK_PHONE_FOLDER = 503;
+
     private Uri grantedFolderUri = null;
     private TextView phoneFolderInfo = null;
 
@@ -40,17 +42,22 @@ private static final int PICK_PHONE_FILE = 502;
     private LinearLayout page;
     private EditText keyInput, promptInput, editor, nameInput;
     private TextView status, output, currentFileLabel, projectLabel;
+
     // OMNI_NEMOTRON_STREAM_TEST_V1
     private EditText nemotronPrompt;
     private TextView nemotronOutput;
     private Button nemotronButton;
+
     private Spinner mainModel, agentModel, codingModel, researchModel;
     private Spinner projectSpinner;
+
     private final ArrayList<String> models = new ArrayList<>();
     private final ArrayList<String> projects = new ArrayList<>();
+
     private String currentProject = "";
     private String currentFile = "";
     private String pendingAiContent = "";
+
     private boolean running = false;
     private boolean loadingProjects = false;
 
@@ -64,7 +71,9 @@ private static final int PICK_PHONE_FILE = 502;
         refreshProjects();
     }
 
-    private int cyan() { return Color.rgb(0, 205, 220); }
+    private int cyan() {
+        return Color.rgb(0, 205, 220);
+    }
 
     private TextView text(String value, int size) {
         TextView t = new TextView(this);
@@ -80,7 +89,10 @@ private static final int PICK_PHONE_FILE = 502;
         b.setText(value);
         b.setTextColor(Color.WHITE);
         b.setBackgroundTintList(
-            android.content.res.ColorStateList.valueOf(Color.rgb(0, 115, 130)));
+            android.content.res.ColorStateList.valueOf(
+                Color.rgb(0, 115, 130)
+            )
+        );
         return b;
     }
 
@@ -109,30 +121,40 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void buildScreen() {
         ScrollView scroll = new ScrollView(this);
+
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(22, 24, 22, 30);
         page.setBackgroundColor(Color.rgb(7, 16, 29));
+
         scroll.addView(page);
 
         page.addView(text("OMNI AI", 30));
         page.addView(text("Your AI coding workspace", 15));
 
         section("NVIDIA API KEY");
+
         keyInput = edit("Paste your NVIDIA API key", 1);
         keyInput.setSingleLine(true);
         keyInput.setInputType(129);
-        if (!getEncryptedKey().isEmpty()) keyInput.setText("Saved API key");
+
+        if (!getEncryptedKey().isEmpty()) {
+            keyInput.setText("Saved API key");
+        }
+
         page.addView(keyInput);
 
         Button saveKey = button("Save API Key");
         page.addView(saveKey);
+
         saveKey.setOnClickListener(v -> {
             String value = keyInput.getText().toString().trim();
+
             if (value.isEmpty() || value.equals("Saved API key")) {
                 show("Enter a new NVIDIA API key first.");
                 return;
             }
+
             try {
                 saveEncryptedKey(value);
                 keyInput.setText("Saved API key");
@@ -144,6 +166,7 @@ private static final int PICK_PHONE_FILE = 502;
 
         Button removeKey = button("Remove API Key");
         page.addView(removeKey);
+
         removeKey.setOnClickListener(v -> {
             prefs.edit().remove("key").apply();
             keyInput.setText("");
@@ -158,6 +181,7 @@ private static final int PICK_PHONE_FILE = 502;
         page.addView(status);
 
         section("YOUR AI TEAM");
+
         mainModel = addRole("Main AI — plans and reviews");
         agentModel = addRole("Agent AI — task support");
         codingModel = addRole("Coding AI — coding and debugging");
@@ -168,27 +192,34 @@ private static final int PICK_PHONE_FILE = 502;
         saveRoles.setOnClickListener(v -> saveRoles());
 
         section("PROJECT WORKSPACE");
+
         projectLabel = text("Choose or create a project.", 14);
         page.addView(projectLabel);
 
         projectSpinner = new Spinner(this);
         page.addView(projectSpinner);
+
         projectSpinner.setOnItemSelectedListener(
             new android.widget.AdapterView.OnItemSelectedListener() {
                 @Override public void onNothingSelected(
                     android.widget.AdapterView<?> parent) {}
 
                 @Override public void onItemSelected(
-                    android.widget.AdapterView<?> parent, View view,
-                    int position, long id) {
+                    android.widget.AdapterView<?> parent,
+                    View view,
+                    int position,
+                    long id
+                ) {
                     if (loadingProjects || position < 0 ||
                         position >= projects.size()) return;
+
                     currentProject = projects.get(position);
                     currentFile = "";
                     refreshFileList();
                     updateProjectLabel();
                 }
-            });
+            }
+        );
 
         Button newProject = button("Create New Project");
         page.addView(newProject);
@@ -203,13 +234,16 @@ private static final int PICK_PHONE_FILE = 502;
         deleteProject.setOnClickListener(v -> confirmDeleteProject());
 
         section("PROJECT FILES");
-        page.addView(text("Files are stored in Omni AI's private app storage.", 12));
+
+        page.addView(text(
+            "Files are stored in Omni AI's private app storage.", 12
+        ));
 
         section("PHONE FILE ACCESS");
 
         page.addView(text(
-            "Choose files or folders on your phone. "
-            + "Omni AI only accesses locations you select.",
+            "Choose files or folders on your phone. " +
+            "Omni AI only accesses locations you select.",
             12
         ));
 
@@ -226,13 +260,10 @@ private static final int PICK_PHONE_FILE = 502;
         browsePhoneFolder.setOnClickListener(v -> browseGrantedFolder());
 
         phoneFolderInfo = text(
-            "Phone folder access is controlled by Android.",
-            12
+            "Phone folder access is controlled by Android.", 12
         );
         page.addView(phoneFolderInfo);
         updatePhoneFolderLabel(phoneFolderInfo);
-
-
 
         Button newFolder = button("Create Folder");
         page.addView(newFolder);
@@ -251,6 +282,7 @@ private static final int PICK_PHONE_FILE = 502;
         page.addView(fileListContainer);
 
         section("CODE EDITOR");
+
         currentFileLabel = text("No file selected.", 13);
         page.addView(currentFileLabel);
 
@@ -272,7 +304,10 @@ private static final int PICK_PHONE_FILE = 502;
         deleteFile.setOnClickListener(v -> confirmDeleteFile());
 
         section("CODING AI — EDIT THIS FILE");
-        promptInput = edit("Describe the code change or feature you want...", 3);
+
+        promptInput = edit(
+            "Describe the code change or feature you want...", 3
+        );
         page.addView(promptInput);
 
         Button askCoding = button("Ask Coding AI to Modify File");
@@ -281,16 +316,19 @@ private static final int PICK_PHONE_FILE = 502;
 
         Button acceptAi = button("Use AI Proposal in Editor");
         page.addView(acceptAi);
+
         acceptAi.setOnClickListener(v -> {
             if (pendingAiContent.isEmpty()) {
                 show("There is no AI proposal to use.");
                 return;
             }
+
             editor.setText(pendingAiContent);
             show("Proposal placed in the editor. Review it and save when ready.");
         });
 
         section("PROJECT CHAT HISTORY");
+
         Button showHistory = button("View Project Chat History");
         page.addView(showHistory);
         showHistory.setOnClickListener(v -> viewChatHistory());
@@ -300,48 +338,60 @@ private static final int PICK_PHONE_FILE = 502;
         clearHistory.setOnClickListener(v -> confirmClearHistory());
 
         section("EXPORT");
+
         Button export = button("Export Project as ZIP");
         page.addView(export);
         export.setOnClickListener(v -> exportProject());
 
-
         section("NVIDIA NEMOTRON — CONNECTION TEST");
 
         page.addView(text(
-            "Testing nvidia/nemotron-3-ultra-550b-a55b. "
-            + "The response appears as the model generates it.",
+            "Testing nvidia/nemotron-3-ultra-550b-a55b. " +
+            "The response appears as the model generates it.",
             12
         ));
 
         nemotronPrompt = edit(
-            "Ask Nemotron a question or give it a coding task...", 4);
+            "Ask Nemotron a question or give it a coding task...", 4
+        );
         page.addView(nemotronPrompt);
 
         nemotronButton = button("Test Nemotron (Streaming)");
         page.addView(nemotronButton);
+
         nemotronButton.setOnClickListener(v ->
-            testNemotronStreaming(nemotronPrompt.getText().toString()));
+            testNemotronStreaming(nemotronPrompt.getText().toString())
+        );
 
         nemotronOutput = text(
-            "Nemotron's streaming response will appear here.", 13);
+            "Nemotron's streaming response will appear here.", 13
+        );
         nemotronOutput.setTextIsSelectable(true);
         page.addView(nemotronOutput);
 
         section("OMNI AI TEAM CHAT");
+
         EditText teamPrompt = edit(
-            "Describe a task for Main AI and its specialist team...", 3);
+            "Describe a task for Main AI and its specialist team...", 3
+        );
         page.addView(teamPrompt);
 
         Button runTeam = button("Run AI Team");
         page.addView(runTeam);
-        runTeam.setOnClickListener(v -> runTeam(teamPrompt.getText().toString()));
+        runTeam.setOnClickListener(v ->
+            runTeam(teamPrompt.getText().toString())
+        );
 
-        output = text("AI responses and coding proposals will appear here.", 13);
+        output = text(
+            "AI responses and coding proposals will appear here.", 13
+        );
         page.addView(output);
 
         page.addView(text(
-            "Model discovery does not confirm free pricing. Check NVIDIA's model catalogue and pricing.",
-            12));
+            "Model discovery does not confirm free pricing. " +
+            "Check NVIDIA's model catalogue and pricing.",
+            12
+        ));
 
         setContentView(scroll);
     }
@@ -350,8 +400,10 @@ private static final int PICK_PHONE_FILE = 502;
 
     private Spinner addRole(String label) {
         page.addView(text(label, 13));
+
         Spinner s = new Spinner(this);
         page.addView(s);
+
         return s;
     }
 
@@ -362,8 +414,11 @@ private static final int PICK_PHONE_FILE = 502;
 
     private String safeError(Exception e) {
         String m = e.getMessage();
+
         if (m == null) return e.getClass().getSimpleName();
+
         m = m.replace(getEncryptedKey(), "[hidden]");
+
         return m.length() > 500 ? m.substring(0, 500) : m;
     }
 
@@ -374,31 +429,57 @@ private static final int PICK_PHONE_FILE = 502;
     private SecretKey getSecretKey() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
-        if (ks.containsAlias(ALIAS))
+
+        if (ks.containsAlias(ALIAS)) {
             return (SecretKey) ks.getKey(ALIAS, null);
+        }
 
         KeyGenerator generator = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
+        );
+
+        generator.init(new KeyGenParameterSpec.Builder(
+            ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT |
+            KeyProperties.PURPOSE_DECRYPT
+        )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setRandomizedEncryptionRequired(true).build());
+            .setEncryptionPaddings(
+                KeyProperties.ENCRYPTION_PADDING_NONE
+            )
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        );
+
         return generator.generateKey();
     }
 
     private String getEncryptedKey() {
         try {
             String stored = prefs.getString("key", "");
+
             if (stored.isEmpty()) return "";
+
             String[] parts = stored.split(":", 2);
+
             if (parts.length != 2) return "";
+
             byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
             byte[] data = Base64.decode(parts[1], Base64.NO_WRAP);
+
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, getSecretKey(),
-                new GCMParameterSpec(128, iv));
-            return new String(cipher.doFinal(data), StandardCharsets.UTF_8);
+
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getSecretKey(),
+                new GCMParameterSpec(128, iv)
+            );
+
+            return new String(
+                cipher.doFinal(data),
+                StandardCharsets.UTF_8
+            );
+
         } catch (Exception e) {
             return "";
         }
@@ -406,10 +487,18 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void saveEncryptedKey(String value) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+
         cipher.init(Cipher.ENCRYPT_MODE, getSecretKey());
-        byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        String stored = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
-            + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP);
+
+        byte[] encrypted = cipher.doFinal(
+            value.getBytes(StandardCharsets.UTF_8)
+        );
+
+        String stored =
+            Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
+            + ":"
+            + Base64.encodeToString(encrypted, Base64.NO_WRAP);
+
         prefs.edit().putString("key", stored).apply();
     }
 
@@ -419,22 +508,37 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void discoverModels() {
         final String key = getEncryptedKey();
+
         if (key.isEmpty()) {
             show("Save your NVIDIA API key first.");
             return;
         }
+
         show("Discovering models...");
+
         new Thread(() -> {
             try {
-                JSONObject response = requestJson(BASE + "/models", key, null);
+                JSONObject response = requestJson(
+                    BASE + "/models", key, null
+                );
+
                 JSONArray data = response.optJSONArray("data");
-                if (data == null) throw new Exception("No model list returned.");
+
+                if (data == null) {
+                    throw new Exception("No model list returned.");
+                }
 
                 ArrayList<String> found = new ArrayList<>();
+
                 for (int i = 0; i < data.length(); i++) {
-                    String id = data.getJSONObject(i).optString("id", "").trim();
-                    if (!id.isEmpty() && !found.contains(id)) found.add(id);
+                    String id = data.getJSONObject(i)
+                        .optString("id", "").trim();
+
+                    if (!id.isEmpty() && !found.contains(id)) {
+                        found.add(id);
+                    }
                 }
+
                 Collections.sort(found);
 
                 runOnUiThread(() -> {
@@ -443,39 +547,65 @@ private static final int PICK_PHONE_FILE = 502;
                     refreshSpinners();
                     show("Found " + found.size() + " accessible models.");
                 });
+
             } catch (Exception e) {
-                runOnUiThread(() -> show("Model discovery failed: " + safeError(e)));
+                runOnUiThread(() ->
+                    show("Model discovery failed: " + safeError(e))
+                );
             }
         }).start();
     }
 
     private void refreshSpinners() {
-        Spinner[] all = {mainModel, agentModel, codingModel, researchModel};
-        String[] keys = {"main", "agent", "coding", "research"};
+        Spinner[] all = {
+            mainModel, agentModel, codingModel, researchModel
+        };
+
+        String[] keys = {
+            "main", "agent", "coding", "research"
+        };
+
         for (int i = 0; i < all.length; i++) {
-            ArrayAdapter<String> a = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, models);
+            ArrayAdapter<String> a = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                models
+            );
+
             a.setDropDownViewResource(
-                android.R.layout.simple_spinner_dropdown_item);
+                android.R.layout.simple_spinner_dropdown_item
+            );
+
             all[i].setAdapter(a);
+
             int pos = models.indexOf(prefs.getString(keys[i], ""));
+
             if (pos >= 0) all[i].setSelection(pos);
         }
     }
 
     private void loadSavedModels() {
         try {
-            JSONArray a = new JSONArray(prefs.getString("models", "[]"));
+            JSONArray a = new JSONArray(
+                prefs.getString("models", "[]")
+            );
+
             for (int i = 0; i < a.length(); i++) {
                 String m = a.getString(i);
-                if (!models.contains(m)) models.add(m);
+
+                if (!models.contains(m)) {
+                    models.add(m);
+                }
             }
+
             refreshSpinners();
+
         } catch (Exception ignored) {}
     }
 
     private String selected(Spinner s) {
         Object value = s.getSelectedItem();
+
         return value == null ? "" : value.toString();
     }
 
@@ -484,16 +614,21 @@ private static final int PICK_PHONE_FILE = 502;
             show("Discover models first.");
             return;
         }
+
         JSONArray a = new JSONArray();
+
         for (String m : models) a.put(m);
-        prefs.edit().putString("models", a.toString())
+
+        prefs.edit()
+            .putString("models", a.toString())
             .putString("main", selected(mainModel))
             .putString("agent", selected(agentModel))
             .putString("coding", selected(codingModel))
-            .putString("research", selected(researchModel)).apply();
+            .putString("research", selected(researchModel))
+            .apply();
+
         show("AI team saved.");
     }
-
 
     // ---------------------------------------------------------
     // NVIDIA Nemotron 3 Ultra streaming connection test
@@ -529,9 +664,11 @@ private static final int PICK_PHONE_FILE = 502;
                 String model = "nvidia/nemotron-3-ultra-550b-a55b";
 
                 JSONObject body = new JSONObject();
+
                 body.put("model", model);
 
                 JSONArray messages = new JSONArray();
+
                 messages.put(new JSONObject()
                     .put("role", "user")
                     .put("content", question));
@@ -542,10 +679,13 @@ private static final int PICK_PHONE_FILE = 502;
                 body.put("max_tokens", 16384);
                 body.put("stream", true);
 
-                body.put("extra_body", new JSONObject().put(
+                // CORRECTED NVIDIA REQUEST:
+                // chat_template_kwargs belongs directly in the JSON body.
+                // Do not wrap it inside "extra_body".
+                body.put(
                     "chat_template_kwargs",
                     new JSONObject().put("enable_thinking", true)
-                ));
+                );
 
                 URL url = new URL(
                     BASE + "/chat/completions"
@@ -560,13 +700,16 @@ private static final int PICK_PHONE_FILE = 502;
                 connection.setDoOutput(true);
 
                 connection.setRequestProperty(
-                    "Authorization", "Bearer " + key);
+                    "Authorization", "Bearer " + key
+                );
 
                 connection.setRequestProperty(
-                    "Content-Type", "application/json");
+                    "Content-Type", "application/json"
+                );
 
                 connection.setRequestProperty(
-                    "Accept", "text/event-stream");
+                    "Accept", "text/event-stream"
+                );
 
                 try (OutputStream stream = connection.getOutputStream()) {
                     stream.write(
@@ -607,8 +750,10 @@ private static final int PICK_PHONE_FILE = 502;
                     new BufferedReader(
                         new InputStreamReader(
                             connection.getInputStream(),
-                            StandardCharsets.UTF_8))) {
-
+                            StandardCharsets.UTF_8
+                        )
+                    )
+                ) {
                     String line;
 
                     while ((line = reader.readLine()) != null) {
@@ -646,7 +791,6 @@ private static final int PICK_PHONE_FILE = 502;
 
                         if (delta == null) continue;
 
-                        // Display answer text only.
                         Object content = delta.opt("content");
 
                         if (content instanceof String) {
@@ -676,7 +820,8 @@ private static final int PICK_PHONE_FILE = 502;
                 }
 
                 runOnUiThread(() ->
-                    show("Nemotron finished responding."));
+                    show("Nemotron finished responding.")
+                );
 
             } catch (Exception e) {
                 String message = safeError(e);
@@ -708,71 +853,120 @@ private static final int PICK_PHONE_FILE = 502;
         }).start();
     }
 
-    private JSONObject requestJson(String address, String key, JSONObject body)
-        throws Exception {
+    private JSONObject requestJson(
+        String address,
+        String key,
+        JSONObject body
+    ) throws Exception {
+
         HttpURLConnection c =
             (HttpURLConnection) new URL(address).openConnection();
+
         c.setRequestMethod(body == null ? "GET" : "POST");
         c.setConnectTimeout(20000);
         c.setReadTimeout(90000);
+
         c.setRequestProperty("Authorization", "Bearer " + key);
         c.setRequestProperty("Content-Type", "application/json");
 
         try {
             if (body != null) {
                 c.setDoOutput(true);
+
                 try (OutputStream os = c.getOutputStream()) {
-                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    os.write(
+                        body.toString().getBytes(StandardCharsets.UTF_8)
+                    );
                 }
             }
 
             int code = c.getResponseCode();
-            InputStream stream = code >= 200 && code < 300
-                ? c.getInputStream() : c.getErrorStream();
+
+            InputStream stream =
+                code >= 200 && code < 300
+                    ? c.getInputStream()
+                    : c.getErrorStream();
+
             ByteArrayOutputStream out = new ByteArrayOutputStream();
 
             if (stream != null) {
                 try (InputStream in = stream) {
                     byte[] buffer = new byte[4096];
                     int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+
+                    while ((n = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, n);
+                    }
                 }
             }
 
             String raw = out.toString("UTF-8");
-            if (code < 200 || code >= 300)
-                throw new Exception("NVIDIA API HTTP " + code + ": " + raw);
+
+            if (code < 200 || code >= 300) {
+                throw new Exception(
+                    "NVIDIA API HTTP " + code + ": " + raw
+                );
+            }
+
             return new JSONObject(raw);
+
         } finally {
             c.disconnect();
         }
     }
 
-    private String askModel(String model, String system, String user, String key)
-        throws Exception {
-        if (model == null || model.trim().isEmpty())
+    private String askModel(
+        String model,
+        String system,
+        String user,
+        String key
+    ) throws Exception {
+
+        if (model == null || model.trim().isEmpty()) {
             throw new Exception("Select a model for this AI role.");
+        }
 
         JSONObject body = new JSONObject();
+
         body.put("model", model);
         body.put("temperature", 0.25);
         body.put("max_tokens", 3000);
 
         JSONArray messages = new JSONArray();
-        messages.put(new JSONObject().put("role", "system").put("content", system));
-        messages.put(new JSONObject().put("role", "user").put("content", user));
+
+        messages.put(new JSONObject()
+            .put("role", "system")
+            .put("content", system));
+
+        messages.put(new JSONObject()
+            .put("role", "user")
+            .put("content", user));
+
         body.put("messages", messages);
 
-        JSONObject response = requestJson(BASE + "/chat/completions", key, body);
-        JSONArray choices = response.optJSONArray("choices");
-        if (choices == null || choices.length() == 0)
-            throw new Exception("The model returned no choices.");
+        JSONObject response = requestJson(
+            BASE + "/chat/completions", key, body
+        );
 
-        JSONObject message = choices.getJSONObject(0).optJSONObject("message");
-        if (message == null) throw new Exception("Incomplete model response.");
+        JSONArray choices = response.optJSONArray("choices");
+
+        if (choices == null || choices.length() == 0) {
+            throw new Exception("The model returned no choices.");
+        }
+
+        JSONObject message = choices.getJSONObject(0)
+            .optJSONObject("message");
+
+        if (message == null) {
+            throw new Exception("Incomplete model response.");
+        }
 
         String answer = message.optString("content", "").trim();
-        if (answer.isEmpty()) throw new Exception("The model returned an empty answer.");
+
+        if (answer.isEmpty()) {
+            throw new Exception("The model returned an empty answer.");
+        }
+
         return answer;
     }
 
@@ -790,62 +984,101 @@ private static final int PICK_PHONE_FILE = 502;
 
     private boolean validName(String name) {
         if (name == null) return false;
+
         name = name.trim();
-        return !name.isEmpty() && name.length() <= 60
+
+        return !name.isEmpty()
+            && name.length() <= 60
             && name.matches("[A-Za-z0-9._ -]+")
-            && !name.equals(".") && !name.equals("..");
+            && !name.equals(".")
+            && !name.equals("..");
     }
 
     private File projectDirectory(String project) throws Exception {
-        if (!validName(project)) throw new Exception("Invalid project name.");
+        if (!validName(project)) {
+            throw new Exception("Invalid project name.");
+        }
+
         File base = workspace().getCanonicalFile();
+
         File target = new File(base, project).getCanonicalFile();
-        if (!target.getParentFile().equals(base))
+
+        if (!target.getParentFile().equals(base)) {
             throw new Exception("Invalid project path.");
+        }
+
         return target;
     }
 
     private File safeProjectPath(String relative) throws Exception {
-        if (currentProject.isEmpty()) throw new Exception("Select a project first.");
-        if (relative == null || relative.trim().isEmpty())
+        if (currentProject.isEmpty()) {
+            throw new Exception("Select a project first.");
+        }
+
+        if (relative == null || relative.trim().isEmpty()) {
             throw new Exception("Enter a file or folder name.");
+        }
 
         String clean = relative.replace('\\', '/');
-        if (clean.startsWith("/") || clean.contains("../") ||
-            clean.equals("..") || clean.contains("/..") ||
-            clean.contains("//"))
+
+        if (clean.startsWith("/")
+            || clean.contains("../")
+            || clean.equals("..")
+            || clean.contains("/..")
+            || clean.contains("//")) {
             throw new Exception("That path is not allowed.");
+        }
 
         File root = projectDirectory(currentProject).getCanonicalFile();
         File target = new File(root, clean).getCanonicalFile();
+
         String rootPath = root.getPath() + File.separator;
-        if (!target.getPath().startsWith(rootPath))
+
+        if (!target.getPath().startsWith(rootPath)) {
             throw new Exception("The path is outside the project.");
+        }
+
         return target;
     }
 
     private void refreshProjects() {
         ensureWorkspace();
+
         projects.clear();
+
         File[] dirs = workspace().listFiles();
+
         if (dirs != null) {
             for (File f : dirs) {
-                if (f.isDirectory() && validName(f.getName()))
+                if (f.isDirectory() && validName(f.getName())) {
                     projects.add(f.getName());
+                }
             }
         }
+
         Collections.sort(projects);
 
         loadingProjects = true;
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-            android.R.layout.simple_spinner_item, projects);
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+            this,
+            android.R.layout.simple_spinner_item,
+            projects
+        );
+
         adapter.setDropDownViewResource(
-            android.R.layout.simple_spinner_dropdown_item);
+            android.R.layout.simple_spinner_dropdown_item
+        );
+
         projectSpinner.setAdapter(adapter);
 
         String saved = prefs.getString("current_project", "");
+
         int position = projects.indexOf(saved);
-        if (position < 0 && !projects.isEmpty()) position = 0;
+
+        if (position < 0 && !projects.isEmpty()) {
+            position = 0;
+        }
 
         if (position >= 0) {
             projectSpinner.setSelection(position);
@@ -854,40 +1087,64 @@ private static final int PICK_PHONE_FILE = 502;
             currentProject = "";
             currentFile = "";
         }
+
         loadingProjects = false;
+
         updateProjectLabel();
         refreshFileList();
     }
 
     private void updateProjectLabel() {
-        projectLabel.setText(currentProject.isEmpty()
-            ? "No project selected."
-            : "Current project: " + currentProject);
-        prefs.edit().putString("current_project", currentProject).apply();
+        projectLabel.setText(
+            currentProject.isEmpty()
+                ? "No project selected."
+                : "Current project: " + currentProject
+        );
+
+        prefs.edit()
+            .putString("current_project", currentProject)
+            .apply();
     }
 
     private void createProjectDialog() {
         EditText input = edit("Project name", 1);
+
         new AlertDialog.Builder(this)
             .setTitle("Create project")
             .setView(input)
             .setPositiveButton("Create", (d, w) -> {
                 String name = input.getText().toString().trim();
+
                 try {
-                    if (!validName(name)) throw new Exception(
-                        "Use letters, numbers, spaces, dots, underscores or hyphens.");
+                    if (!validName(name)) {
+                        throw new Exception(
+                            "Use letters, numbers, spaces, dots, underscores or hyphens."
+                        );
+                    }
+
                     File dir = projectDirectory(name);
-                    if (dir.exists()) throw new Exception("That project already exists.");
-                    if (!dir.mkdirs()) throw new Exception("Could not create project.");
+
+                    if (dir.exists()) {
+                        throw new Exception("That project already exists.");
+                    }
+
+                    if (!dir.mkdirs()) {
+                        throw new Exception("Could not create project.");
+                    }
+
                     currentProject = name;
                     currentFile = "";
+
                     refreshProjects();
+
                     show("Project created.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void renameProjectDialog() {
@@ -895,29 +1152,45 @@ private static final int PICK_PHONE_FILE = 502;
             show("Select a project first.");
             return;
         }
+
         EditText input = edit("New project name", 1);
         input.setText(currentProject);
+
         new AlertDialog.Builder(this)
             .setTitle("Rename project")
             .setView(input)
             .setPositiveButton("Rename", (d, w) -> {
                 String name = input.getText().toString().trim();
+
                 try {
-                    if (!validName(name)) throw new Exception("Invalid project name.");
+                    if (!validName(name)) {
+                        throw new Exception("Invalid project name.");
+                    }
+
                     File oldDir = projectDirectory(currentProject);
                     File newDir = projectDirectory(name);
-                    if (newDir.exists()) throw new Exception("That name already exists.");
-                    if (!oldDir.renameTo(newDir))
+
+                    if (newDir.exists()) {
+                        throw new Exception("That name already exists.");
+                    }
+
+                    if (!oldDir.renameTo(newDir)) {
                         throw new Exception("Could not rename project.");
+                    }
+
                     currentProject = name;
                     currentFile = "";
+
                     refreshProjects();
+
                     show("Project renamed.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void confirmDeleteProject() {
@@ -925,33 +1198,47 @@ private static final int PICK_PHONE_FILE = 502;
             show("Select a project first.");
             return;
         }
+
         new AlertDialog.Builder(this)
             .setTitle("Delete project?")
-            .setMessage("This permanently deletes the project and its files from this app.")
+            .setMessage(
+                "This permanently deletes the project and its files from this app."
+            )
             .setPositiveButton("Delete", (d, w) -> {
                 try {
                     deleteTree(projectDirectory(currentProject));
+
                     currentProject = "";
                     currentFile = "";
+
                     editor.setText("");
+
                     refreshProjects();
+
                     show("Project deleted.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void deleteTree(File file) throws Exception {
         if (file.isDirectory()) {
             File[] children = file.listFiles();
+
             if (children != null) {
-                for (File child : children) deleteTree(child);
+                for (File child : children) {
+                    deleteTree(child);
+                }
             }
         }
-        if (file.exists() && !file.delete())
+
+        if (file.exists() && !file.delete()) {
             throw new Exception("Could not delete " + file.getName());
+        }
     }
 
     private void createEntryDialog(boolean folder) {
@@ -959,9 +1246,13 @@ private static final int PICK_PHONE_FILE = 502;
             show("Create or select a project first.");
             return;
         }
-        EditText input = edit(folder
-            ? "Folder name, or folder/subfolder"
-            : "File name, for example Main.java", 1);
+
+        EditText input = edit(
+            folder
+                ? "Folder name, or folder/subfolder"
+                : "File name, for example Main.java",
+            1
+        );
 
         new AlertDialog.Builder(this)
             .setTitle(folder ? "Create folder" : "Create file")
@@ -969,36 +1260,54 @@ private static final int PICK_PHONE_FILE = 502;
             .setPositiveButton("Create", (d, w) -> {
                 try {
                     String name = input.getText().toString().trim();
+
                     File target = safeProjectPath(name);
-                    if (target.exists()) throw new Exception("That item already exists.");
+
+                    if (target.exists()) {
+                        throw new Exception("That item already exists.");
+                    }
 
                     File parent = target.getParentFile();
-                    if (parent != null && !parent.exists() && !parent.mkdirs())
+
+                    if (parent != null && !parent.exists()
+                        && !parent.mkdirs()) {
                         throw new Exception("Could not create parent folder.");
+                    }
 
                     if (folder) {
-                        if (!target.mkdirs()) throw new Exception("Could not create folder.");
+                        if (!target.mkdirs()) {
+                            throw new Exception("Could not create folder.");
+                        }
                     } else {
-                        if (!target.createNewFile())
+                        if (!target.createNewFile()) {
                             throw new Exception("Could not create file.");
+                        }
+
                         writeUtf8(target, "");
                         openFile(name);
                     }
+
                     refreshFileList();
+
                     show(folder ? "Folder created." : "File created.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void refreshFileList() {
         if (fileListContainer == null) return;
+
         fileListContainer.removeAllViews();
 
         if (currentProject.isEmpty()) {
-            fileListContainer.addView(text("Create a project to begin.", 13));
+            fileListContainer.addView(
+                text("Create a project to begin.", 13)
+            );
             return;
         }
 
@@ -1011,79 +1320,131 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void addFileRows(File directory, String relative) {
         File[] children = directory.listFiles();
+
         if (children == null) return;
+
         Arrays.sort(children, (a, b) -> {
-            if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+            if (a.isDirectory() != b.isDirectory()) {
+                return a.isDirectory() ? -1 : 1;
+            }
+
             return a.getName().compareToIgnoreCase(b.getName());
         });
 
         for (File child : children) {
-            String path = relative.isEmpty() ? child.getName()
+            String path = relative.isEmpty()
+                ? child.getName()
                 : relative + "/" + child.getName();
 
             if (child.isDirectory()) {
                 Button folder = button("📁 " + path);
+
                 folder.setOnClickListener(v -> {
                     new AlertDialog.Builder(this)
                         .setTitle(child.getName())
-                        .setItems(new String[]{"Create file here", "Create folder here"},
+                        .setItems(
+                            new String[]{
+                                "Create file here",
+                                "Create folder here"
+                            },
                             (dialog, which) -> {
                                 String prefix = path + "/";
                                 createEntryAt(prefix, which == 1);
-                            }).setNegativeButton("Close", null).show();
+                            }
+                        )
+                        .setNegativeButton("Close", null)
+                        .show();
                 });
+
                 fileListContainer.addView(folder);
+
                 addFileRows(child, path);
+
             } else {
                 Button file = button("📄 " + path);
+
                 file.setOnClickListener(v -> openFile(path));
+
                 fileListContainer.addView(file);
             }
         }
     }
 
     private void createEntryAt(String prefix, boolean folder) {
-        EditText input = edit(folder ? "Folder name" : "File name", 1);
+        EditText input = edit(
+            folder ? "Folder name" : "File name", 1
+        );
+
         new AlertDialog.Builder(this)
             .setTitle(folder ? "New folder" : "New file")
             .setView(input)
             .setPositiveButton("Create", (d, w) -> {
                 try {
-                    String path = prefix + input.getText().toString().trim();
+                    String path =
+                        prefix + input.getText().toString().trim();
+
                     File target = safeProjectPath(path);
-                    if (target.exists()) throw new Exception("Already exists.");
+
+                    if (target.exists()) {
+                        throw new Exception("Already exists.");
+                    }
+
                     if (folder) {
-                        if (!target.mkdirs()) throw new Exception("Could not create folder.");
+                        if (!target.mkdirs()) {
+                            throw new Exception("Could not create folder.");
+                        }
                     } else {
                         File parent = target.getParentFile();
+
                         if (parent != null) parent.mkdirs();
-                        if (!target.createNewFile()) throw new Exception("Could not create file.");
+
+                        if (!target.createNewFile()) {
+                            throw new Exception("Could not create file.");
+                        }
+
                         openFile(path);
                     }
+
                     refreshFileList();
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private String readUtf8(File file) throws Exception {
-        if (file.length() > MAX_FILE_SIZE)
-            throw new Exception("This editor supports text files up to 1 MB.");
+        if (file.length() > MAX_FILE_SIZE) {
+            throw new Exception(
+                "This editor supports text files up to 1 MB."
+            );
+        }
+
         ByteArrayOutputStream out = new ByteArrayOutputStream();
+
         try (InputStream in = new FileInputStream(file)) {
             byte[] buffer = new byte[8192];
             int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+
+            while ((n = in.read(buffer)) != -1) {
+                out.write(buffer, 0, n);
+            }
         }
+
         return out.toString("UTF-8");
     }
 
     private void writeUtf8(File file, String content) throws Exception {
         byte[] data = content.getBytes(StandardCharsets.UTF_8);
-        if (data.length > MAX_FILE_SIZE)
-            throw new Exception("Files are limited to 1 MB in this editor.");
+
+        if (data.length > MAX_FILE_SIZE) {
+            throw new Exception(
+                "Files are limited to 1 MB in this editor."
+            );
+        }
+
         try (OutputStream out = new FileOutputStream(file)) {
             out.write(data);
         }
@@ -1092,11 +1453,19 @@ private static final int PICK_PHONE_FILE = 502;
     private void openFile(String relative) {
         try {
             File file = safeProjectPath(relative);
-            if (!file.isFile()) throw new Exception("That is not a file.");
+
+            if (!file.isFile()) {
+                throw new Exception("That is not a file.");
+            }
+
             editor.setText(readUtf8(file));
+
             currentFile = relative;
+
             currentFileLabel.setText("Editing: " + currentFile);
+
             show("File opened.");
+
         } catch (Exception e) {
             show(safeError(e));
         }
@@ -1107,10 +1476,14 @@ private static final int PICK_PHONE_FILE = 502;
             show("Open or create a file first.");
             return;
         }
+
         try {
             File file = safeProjectPath(currentFile);
+
             writeUtf8(file, editor.getText().toString());
+
             show("File saved.");
+
         } catch (Exception e) {
             show(safeError(e));
         }
@@ -1121,29 +1494,49 @@ private static final int PICK_PHONE_FILE = 502;
             show("Open a file first.");
             return;
         }
+
         EditText input = edit("New file name or relative path", 1);
         input.setText(currentFile);
+
         new AlertDialog.Builder(this)
             .setTitle("Rename file")
             .setView(input)
             .setPositiveButton("Rename", (d, w) -> {
                 try {
                     File oldFile = safeProjectPath(currentFile);
-                    File newFile = safeProjectPath(input.getText().toString().trim());
-                    if (newFile.exists()) throw new Exception("Destination already exists.");
+
+                    File newFile = safeProjectPath(
+                        input.getText().toString().trim()
+                    );
+
+                    if (newFile.exists()) {
+                        throw new Exception("Destination already exists.");
+                    }
+
                     File parent = newFile.getParentFile();
-                    if (parent != null && !parent.exists()) parent.mkdirs();
-                    if (!oldFile.renameTo(newFile))
+
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+
+                    if (!oldFile.renameTo(newFile)) {
                         throw new Exception("Could not rename file.");
+                    }
+
                     currentFile = input.getText().toString().trim();
+
                     currentFileLabel.setText("Editing: " + currentFile);
+
                     refreshFileList();
+
                     show("File renamed.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void confirmDeleteFile() {
@@ -1151,23 +1544,34 @@ private static final int PICK_PHONE_FILE = 502;
             show("Open a file first.");
             return;
         }
+
         new AlertDialog.Builder(this)
             .setTitle("Delete file?")
             .setMessage("This permanently deletes " + currentFile + ".")
             .setPositiveButton("Delete", (d, w) -> {
                 try {
                     File file = safeProjectPath(currentFile);
-                    if (!file.delete()) throw new Exception("Could not delete file.");
+
+                    if (!file.delete()) {
+                        throw new Exception("Could not delete file.");
+                    }
+
                     currentFile = "";
+
                     editor.setText("");
+
                     currentFileLabel.setText("No file selected.");
+
                     refreshFileList();
+
                     show("File deleted.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     // ---------------------------------------------------------
@@ -1179,12 +1583,14 @@ private static final int PICK_PHONE_FILE = 502;
             show("An AI request is already running.");
             return;
         }
+
         if (currentProject.isEmpty() || currentFile.isEmpty()) {
             show("Open a project file first.");
             return;
         }
 
         String instruction = promptInput.getText().toString().trim();
+
         if (instruction.isEmpty()) {
             show("Describe the code change you want.");
             return;
@@ -1199,6 +1605,7 @@ private static final int PICK_PHONE_FILE = 502;
             show("Save your NVIDIA API key first.");
             return;
         }
+
         if (model.isEmpty()) {
             show("Choose and save a Coding AI model first.");
             return;
@@ -1206,43 +1613,69 @@ private static final int PICK_PHONE_FILE = 502;
 
         running = true;
         pendingAiContent = "";
+
         show("Coding AI is preparing a proposed file update...");
+
         output.setText("Coding AI is working...");
 
         new Thread(() -> {
             try {
-                String response = askModel(model,
+                String response = askModel(
+                    model,
                     "You are Omni AI Coding AI. Modify the supplied source file according " +
                     "to the user's instructions. Return the COMPLETE replacement file " +
                     "content only. Do not use Markdown fences, explanations, or omit " +
                     "unchanged sections. Never claim the file has been saved. If the " +
                     "request is unsafe or impossible, explain that instead of fabricating code.",
-                    "FILE PATH: " + path + "\n\nUSER INSTRUCTION:\n" + instruction +
+                    "FILE PATH: " + path +
+                    "\n\nUSER INSTRUCTION:\n" + instruction +
                     "\n\nCURRENT FILE CONTENT:\n" + original,
-                    key);
+                    key
+                );
 
                 String cleaned = response.trim();
+
                 if (cleaned.startsWith("```")) {
                     int firstNewline = cleaned.indexOf('\n');
                     int lastFence = cleaned.lastIndexOf("```");
-                    if (firstNewline >= 0 && lastFence > firstNewline)
-                        cleaned = cleaned.substring(firstNewline + 1, lastFence).trim();
+
+                    if (firstNewline >= 0 && lastFence > firstNewline) {
+                        cleaned = cleaned.substring(
+                            firstNewline + 1, lastFence
+                        ).trim();
+                    }
                 }
 
                 final String proposal = cleaned;
+
                 runOnUiThread(() -> {
                     pendingAiContent = proposal;
-                    output.setText("CODING AI PROPOSAL\n\n" + proposal +
+
+                    output.setText(
+                        "CODING AI PROPOSAL\n\n" + proposal +
                         "\n\nReview the proposal. Tap 'Use AI Proposal in Editor' " +
-                        "to place it in the editor, then save it yourself.");
-                    addChat("User: " + instruction + "\n\nCoding AI proposal:\n" + proposal);
-                    show("Proposal ready. Your original file has not been overwritten.");
+                        "to place it in the editor, then save it yourself."
+                    );
+
+                    addChat(
+                        "User: " + instruction +
+                        "\n\nCoding AI proposal:\n" + proposal
+                    );
+
+                    show(
+                        "Proposal ready. Your original file has not been overwritten."
+                    );
                 });
+
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    output.setText("Coding AI error: " + safeError(e));
+                    output.setText(
+                        "Coding AI error: " + safeError(e)
+                    );
+
                     show("Coding AI request failed.");
                 });
+
             } finally {
                 running = false;
             }
@@ -1259,14 +1692,21 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void addChat(String message) {
         if (currentProject.isEmpty()) return;
+
         try {
             File f = historyFile();
+
             try (FileOutputStream out = new FileOutputStream(f, true)) {
-                String entry = "\n\n[" + new Date().toString() + "]\n" + message;
+                String entry =
+                    "\n\n[" + new Date().toString() + "]\n" + message;
+
                 out.write(entry.getBytes(StandardCharsets.UTF_8));
             }
+
         } catch (Exception e) {
-            runOnUiThread(() -> show("Could not save chat history."));
+            runOnUiThread(() ->
+                show("Could not save chat history.")
+            );
         }
     }
 
@@ -1275,17 +1715,26 @@ private static final int PICK_PHONE_FILE = 502;
             show("Select a project first.");
             return;
         }
+
         try {
             File f = historyFile();
-            String history = f.exists() ? readUtf8(f) : "No chat history yet.";
+
+            String history = f.exists()
+                ? readUtf8(f)
+                : "No chat history yet.";
+
             TextView view = text(history, 13);
             view.setTextIsSelectable(true);
+
             ScrollView scroll = new ScrollView(this);
             scroll.addView(view);
+
             new AlertDialog.Builder(this)
                 .setTitle("Project chat history")
                 .setView(scroll)
-                .setPositiveButton("Close", null).show();
+                .setPositiveButton("Close", null)
+                .show();
+
         } catch (Exception e) {
             show(safeError(e));
         }
@@ -1296,22 +1745,29 @@ private static final int PICK_PHONE_FILE = 502;
             show("Select a project first.");
             return;
         }
+
         new AlertDialog.Builder(this)
             .setTitle("Clear chat history?")
-            .setMessage("This removes the saved chat history for this project.")
+            .setMessage(
+                "This removes the saved chat history for this project."
+            )
             .setPositiveButton("Clear", (d, w) -> {
                 try {
                     File f = historyFile();
-                    if (f.exists() && !f.delete())
+
+                    if (f.exists() && !f.delete()) {
                         throw new Exception("Could not clear history.");
+                    }
+
                     show("Project chat history cleared.");
+
                 } catch (Exception e) {
                     show(safeError(e));
                 }
             })
-            .setNegativeButton("Cancel", null).show();
+            .setNegativeButton("Cancel", null)
+            .show();
     }
-
 
     // ---------------------------------------------------------
     // Android phone-file access using Storage Access Framework
@@ -1319,22 +1775,27 @@ private static final int PICK_PHONE_FILE = 502;
 
     private void choosePhoneFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+
         intent.addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION
-            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
+
         startActivityForResult(intent, PICK_PHONE_FILE);
     }
 
     private void choosePhoneFolder() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+
         intent.addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION
-            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
+
         startActivityForResult(intent, PICK_PHONE_FOLDER);
     }
 
@@ -1347,8 +1808,8 @@ private static final int PICK_PHONE_FILE = 502;
             label.setText("No phone folder has been selected.");
         } else {
             label.setText(
-                "A phone folder has been selected. "
-                + "You can browse it below."
+                "A phone folder has been selected. " +
+                "You can browse it below."
             );
         }
     }
@@ -1362,10 +1823,11 @@ private static final int PICK_PHONE_FILE = 502;
             Uri savedUri = Uri.parse(saved);
 
             for (android.content.UriPermission permission :
-                    getContentResolver().getPersistedUriPermissions()) {
+                getContentResolver().getPersistedUriPermissions()) {
 
                 if (permission.getUri().equals(savedUri)
-                        && permission.isReadPermission()) {
+                    && permission.isReadPermission()) {
+
                     grantedFolderUri = savedUri;
                     return;
                 }
@@ -1391,7 +1853,9 @@ private static final int PICK_PHONE_FILE = 502;
         }
 
         if (grantedFolderUri == null) {
-            show("Folder permission is unavailable. Select the folder again.");
+            show(
+                "Folder permission is unavailable. Select the folder again."
+            );
             return;
         }
 
@@ -1415,9 +1879,13 @@ private static final int PICK_PHONE_FILE = 502;
                     OpenableColumns.DISPLAY_NAME
                 );
 
-                if (index >= 0) return cursor.getString(index);
+                if (index >= 0) {
+                    return cursor.getString(index);
+                }
             }
+
         } catch (Exception ignored) {
+
         } finally {
             if (cursor != null) cursor.close();
         }
@@ -1433,8 +1901,13 @@ private static final int PICK_PHONE_FILE = 502;
             .replace("..", "_")
             .trim();
 
-        if (name.isEmpty()) name = "imported-file.txt";
-        if (name.length() > 100) name = name.substring(0, 100);
+        if (name.isEmpty()) {
+            name = "imported-file.txt";
+        }
+
+        if (name.length() > 100) {
+            name = name.substring(0, 100);
+        }
 
         return name;
     }
@@ -1455,7 +1928,8 @@ private static final int PICK_PHONE_FILE = 502;
                     throw new Exception("Could not create import folder.");
                 }
 
-                File destination = safeProjectPath("phone-imports/" + name);
+                File destination =
+                    safeProjectPath("phone-imports/" + name);
 
                 if (destination.exists()) {
                     throw new Exception(
@@ -1467,14 +1941,16 @@ private static final int PICK_PHONE_FILE = 502;
                     getContentResolver().openInputStream(uri);
 
                 if (input == null) {
-                    throw new Exception("Android could not open this file.");
+                    throw new Exception(
+                        "Android could not open this file."
+                    );
                 }
 
                 long total = 0;
 
                 try (InputStream in = input;
                      OutputStream out =
-                         new FileOutputStream(destination)) {
+                        new FileOutputStream(destination)) {
 
                     byte[] buffer = new byte[8192];
                     int count;
@@ -1484,8 +1960,8 @@ private static final int PICK_PHONE_FILE = 502;
 
                         if (total > MAX_FILE_SIZE) {
                             throw new Exception(
-                                "Files larger than 1 MB cannot be imported "
-                                + "into the current editor."
+                                "Files larger than 1 MB cannot be imported " +
+                                "into the current editor."
                             );
                         }
 
@@ -1495,7 +1971,9 @@ private static final int PICK_PHONE_FILE = 502;
 
                 runOnUiThread(() -> {
                     refreshFileList();
+
                     openFile("phone-imports/" + name);
+
                     show("Phone file imported into your project.");
                 });
 
@@ -1536,7 +2014,9 @@ private static final int PICK_PHONE_FILE = 502;
             );
 
             if (cursor == null) {
-                throw new Exception("Android could not list this folder.");
+                throw new Exception(
+                    "Android could not list this folder."
+                );
             }
 
             ArrayList<String> names = new ArrayList<>();
@@ -1565,6 +2045,7 @@ private static final int PICK_PHONE_FILE = 502;
 
                     directories.add(isDirectory);
                 }
+
             } finally {
                 cursor.close();
             }
@@ -1580,6 +2061,7 @@ private static final int PICK_PHONE_FILE = 502;
                 .setTitle(folderName)
                 .setItems(items, (dialog, which) -> {
                     Uri selectedUri = uris.get(which);
+
                     String selectedName =
                         names.get(which).substring(2);
 
@@ -1588,6 +2070,7 @@ private static final int PICK_PHONE_FILE = 502;
                             selectedUri,
                             folderName + " / " + selectedName
                         );
+
                     } else {
                         new AlertDialog.Builder(this)
                             .setTitle(selectedName)
@@ -1618,19 +2101,32 @@ private static final int PICK_PHONE_FILE = 502;
             show("Select a project first.");
             return;
         }
+
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/zip");
-        intent.putExtra(Intent.EXTRA_TITLE, currentProject + ".zip");
+
+        intent.putExtra(
+            Intent.EXTRA_TITLE,
+            currentProject + ".zip"
+        );
+
         startActivityForResult(intent, CREATE_ZIP);
     }
 
     @Override protected void onActivityResult(
-        int requestCode, int resultCode, Intent data) {
+        int requestCode,
+        int resultCode,
+        Intent data
+    ) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (resultCode != RESULT_OK || data == null
-                || data.getData() == null) return;
+        if (resultCode != RESULT_OK
+            || data == null
+            || data.getData() == null) {
+            return;
+        }
 
         Uri uri = data.getData();
 
@@ -1652,15 +2148,21 @@ private static final int PICK_PHONE_FILE = 502;
 
         if (requestCode == PICK_PHONE_FOLDER) {
             int flags = data.getFlags()
-                & (Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                & (
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                );
 
             try {
                 if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
-                    throw new Exception("Android did not grant read access.");
+                    throw new Exception(
+                        "Android did not grant read access."
+                    );
                 }
 
-                getContentResolver().takePersistableUriPermission(uri, flags);
+                getContentResolver().takePersistableUriPermission(
+                    uri, flags
+                );
 
                 grantedFolderUri = uri;
 
@@ -1669,10 +2171,13 @@ private static final int PICK_PHONE_FILE = 502;
                     .apply();
 
                 updatePhoneFolderLabel(phoneFolderInfo);
+
                 show("Phone folder permission saved.");
 
             } catch (Exception e) {
-                show("Could not save folder permission: " + safeError(e));
+                show(
+                    "Could not save folder permission: " + safeError(e)
+                );
             }
 
             return;
@@ -1681,37 +2186,65 @@ private static final int PICK_PHONE_FILE = 502;
         if (requestCode != CREATE_ZIP) return;
 
         String project = currentProject;
+
         new Thread(() -> {
             try {
                 File root = projectDirectory(project);
-                OutputStream raw = getContentResolver().openOutputStream(uri);
-                if (raw == null) throw new Exception("Could not open ZIP destination.");
+
+                OutputStream raw =
+                    getContentResolver().openOutputStream(uri);
+
+                if (raw == null) {
+                    throw new Exception(
+                        "Could not open ZIP destination."
+                    );
+                }
+
                 try (ZipOutputStream zip = new ZipOutputStream(raw)) {
                     zipDirectory(root, root, zip);
                 }
-                runOnUiThread(() -> show("Project ZIP export completed."));
+
+                runOnUiThread(() ->
+                    show("Project ZIP export completed.")
+                );
+
             } catch (Exception e) {
-                runOnUiThread(() -> show("ZIP export failed: " + safeError(e)));
+                runOnUiThread(() ->
+                    show("ZIP export failed: " + safeError(e))
+                );
             }
         }).start();
     }
 
-    private void zipDirectory(File root, File current, ZipOutputStream zip)
-        throws Exception {
+    private void zipDirectory(
+        File root,
+        File current,
+        ZipOutputStream zip
+    ) throws Exception {
+
         File[] children = current.listFiles();
+
         if (children == null) return;
 
         for (File child : children) {
             if (child.isDirectory()) {
                 zipDirectory(root, child, zip);
+
             } else {
-                String relative = root.toURI().relativize(child.toURI()).getPath();
+                String relative =
+                    root.toURI().relativize(child.toURI()).getPath();
+
                 zip.putNextEntry(new ZipEntry(relative));
+
                 try (InputStream in = new FileInputStream(child)) {
                     byte[] buffer = new byte[8192];
                     int n;
-                    while ((n = in.read(buffer)) != -1) zip.write(buffer, 0, n);
+
+                    while ((n = in.read(buffer)) != -1) {
+                        zip.write(buffer, 0, n);
+                    }
                 }
+
                 zip.closeEntry();
             }
         }
@@ -1726,8 +2259,10 @@ private static final int PICK_PHONE_FILE = 502;
             show("The AI team is already working.");
             return;
         }
+
         final String prompt = promptValue.trim();
         final String key = getEncryptedKey();
+
         final String main = selected(mainModel);
         final String agent = selected(agentModel);
         final String coding = selected(codingModel);
@@ -1737,27 +2272,36 @@ private static final int PICK_PHONE_FILE = 502;
             show("Save your NVIDIA API key first.");
             return;
         }
+
         if (prompt.isEmpty()) {
             show("Enter a task for the AI team.");
             return;
         }
+
         if (main.isEmpty()) {
             show("Choose a Main AI model.");
             return;
         }
 
         running = true;
+
         output.setText("Main AI is planning...");
+
         show("Starting the AI team.");
 
         new Thread(() -> {
             StringBuilder report = new StringBuilder();
+
             try {
-                String plan = askModel(main,
+                String plan = askModel(
+                    main,
                     "You are Omni AI's lead coordinator. Make a concise plan and assign " +
                     "relevant tasks to Agent, Coding and Research specialists. Do not " +
                     "claim that files were changed or research was performed.",
-                    "User request:\n" + prompt, key);
+                    "User request:\n" + prompt,
+                    key
+                );
+
                 report.append("MAIN AI — PLAN\n\n").append(plan);
 
                 String agentResult = "";
@@ -1765,55 +2309,85 @@ private static final int PICK_PHONE_FILE = 502;
                 String researchResult = "";
 
                 if (!agent.isEmpty()) {
-                    agentResult = askModel(agent,
+                    agentResult = askModel(
+                        agent,
                         "You are Omni AI Agent AI. Complete the relevant assigned subtask. " +
                         "Be specific and state limitations.",
-                        "Request:\n" + prompt + "\n\nCoordinator plan:\n" + plan, key);
-                    report.append("\n\nAGENT AI\n\n").append(agentResult);
+                        "Request:\n" + prompt +
+                        "\n\nCoordinator plan:\n" + plan,
+                        key
+                    );
+
+                    report.append("\n\nAGENT AI\n\n")
+                        .append(agentResult);
                 }
 
                 if (!coding.isEmpty()) {
-                    codingResult = askModel(coding,
+                    codingResult = askModel(
+                        coding,
                         "You are Omni AI Coding AI. Handle the coding subtask. Provide " +
                         "complete files where practical. Do not claim files were saved.",
-                        "Request:\n" + prompt + "\n\nPlan:\n" + plan +
-                        "\n\nAgent notes:\n" + agentResult, key);
-                    report.append("\n\nCODING AI\n\n").append(codingResult);
+                        "Request:\n" + prompt +
+                        "\n\nPlan:\n" + plan +
+                        "\n\nAgent notes:\n" + agentResult,
+                        key
+                    );
+
+                    report.append("\n\nCODING AI\n\n")
+                        .append(codingResult);
                 }
 
                 if (!research.isEmpty()) {
-                    researchResult = askModel(research,
+                    researchResult = askModel(
+                        research,
                         "You are Omni AI Research AI. Separate verified facts from " +
                         "uncertainty. Do not invent sources.",
-                        "Request:\n" + prompt + "\n\nPlan:\n" + plan, key);
-                    report.append("\n\nRESEARCH AI\n\n").append(researchResult);
+                        "Request:\n" + prompt +
+                        "\n\nPlan:\n" + plan,
+                        key
+                    );
+
+                    report.append("\n\nRESEARCH AI\n\n")
+                        .append(researchResult);
                 }
 
-                String finalAnswer = askModel(main,
+                String finalAnswer = askModel(
+                    main,
                     "Review the specialist results and produce one clear final answer. " +
                     "Do not claim that files were saved or actions were performed unless true.",
                     "Original request:\n" + prompt +
                     "\n\nPlan:\n" + plan +
                     "\n\nAgent:\n" + agentResult +
                     "\n\nCoding:\n" + codingResult +
-                    "\n\nResearch:\n" + researchResult, key);
+                    "\n\nResearch:\n" + researchResult,
+                    key
+                );
 
-                report.append("\n\nMAIN AI — FINAL REVIEW\n\n").append(finalAnswer);
+                report.append("\n\nMAIN AI — FINAL REVIEW\n\n")
+                    .append(finalAnswer);
+
                 String result = report.toString();
 
                 runOnUiThread(() -> {
                     output.setText(result);
-                    addChat("AI team request:\n" + prompt +
-                        "\n\nAI team response:\n" + result);
+
+                    addChat(
+                        "AI team request:\n" + prompt +
+                        "\n\nAI team response:\n" + result
+                    );
+
                     show("AI team completed.");
                 });
+
             } catch (Exception e) {
                 String error = "AI team error: " + safeError(e);
+
                 runOnUiThread(() -> {
                     output.setText(error);
                     addChat(error);
                     show("AI team request failed.");
                 });
+
             } finally {
                 running = false;
             }
