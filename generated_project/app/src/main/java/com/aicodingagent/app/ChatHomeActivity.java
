@@ -1,0 +1,545 @@
+package com.aicodingagent.app;
+
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.*;
+import org.json.*;
+
+public class ChatHomeActivity extends Activity {
+    private static final String PREF = "omni_secure";
+    private static final String ALIAS = "omni_nvidia_key";
+    private static final String BASE = "https://integrate.api.nvidia.com/v1";
+    private static final String MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+    private static final int BG = Color.rgb(10, 14, 20);
+    private static final int PANEL = Color.rgb(20, 27, 36);
+    private static final int CYAN = Color.rgb(0, 205, 220);
+    private static final int WHITE = Color.rgb(238, 243, 248);
+    private static final int MUTED = Color.rgb(150, 164, 178);
+
+    private LinearLayout root, content, messageList;
+    private EditText composer, keyField;
+    private TextView title, subtitle, status;
+    private ScrollView chatScroll;
+    private SharedPreferences prefs;
+    private final ArrayList<JSONObject> messages = new ArrayList<>();
+    private boolean generating = false;
+    private Thread worker;
+    private String conversationId = "";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences(PREF, MODE_PRIVATE);
+        conversationId = prefs.getString("active_conversation", "");
+        if (conversationId.isEmpty()) newConversation();
+        loadConversation();
+        showHome();
+    }
+
+    private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
+
+    private TextView label(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(size); t.setTextColor(color);
+        return t;
+    }
+
+    private GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color); d.setCornerRadius(dp(radius));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        return d;
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout horizontal() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    private void baseScreen(String heading, String subheading) {
+        root = vertical();
+        root.setBackgroundColor(BG);
+        setContentView(root);
+
+        LinearLayout top = horizontal();
+        top.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView menu = label("☰", 25, WHITE);
+        menu.setPadding(0, 0, dp(18), 0);
+        menu.setOnClickListener(v -> showDrawer());
+        top.addView(menu);
+
+        LinearLayout titles = vertical();
+        title = label(heading, 19, WHITE);
+        title.setTypeface(null, Typeface.BOLD);
+        subtitle = label(subheading, 11, MUTED);
+        titles.addView(title); titles.addView(subtitle);
+        top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView newChat = label("＋", 27, CYAN);
+        newChat.setOnClickListener(v -> { newConversation(); showChat(); });
+        top.addView(newChat);
+        root.addView(top);
+
+        View line = new View(this);
+        line.setBackgroundColor(Color.rgb(36, 47, 59));
+        root.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        content = vertical();
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    private void showHome() {
+        baseScreen("Omni AI", "Your AI coding assistant");
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = vertical();
+        body.setPadding(dp(20), dp(28), dp(20), dp(24));
+        scroll.addView(body);
+        content.addView(scroll);
+
+        TextView hello = label("What can I help you build?", 27, WHITE);
+        hello.setTypeface(null, Typeface.BOLD);
+        body.addView(hello);
+        TextView hint = label("Ask questions, write code, debug errors, or work on a project.", 14, MUTED);
+        hint.setPadding(0, dp(8), 0, dp(22));
+        body.addView(hint);
+
+        addHomeCard(body, "✦  Start a conversation", "Chat with Nemotron about anything.", () -> showChat());
+        addHomeCard(body, "⌘  Coding workspace", "Open your projects, files and editor.", () -> openWorkspace());
+        addHomeCard(body, "⚙  Settings", "Manage your NVIDIA API key and model.", () -> showSettings());
+
+        TextView recent = label("RECENT CONVERSATIONS", 11, MUTED);
+        recent.setPadding(0, dp(26), 0, dp(10));
+        body.addView(recent);
+        LinearLayout history = vertical();
+        body.addView(history);
+        JSONArray ids = getHistoryIds();
+        for (int i = 0; i < ids.length(); i++) {
+            String id = ids.optString(i);
+            String name = prefs.getString("title_" + id, "New chat");
+            TextView item = label("  " + name, 14, WHITE);
+            item.setPadding(dp(12), dp(14), dp(12), dp(14));
+            item.setBackground(shape(PANEL, 12, 0));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(8);
+            history.addView(item, lp);
+            item.setOnClickListener(v -> { conversationId = id; prefs.edit().putString("active_conversation", id).apply(); loadConversation(); showChat(); });
+        }
+        if (ids.length() == 0) {
+            TextView empty = label("Your conversations will appear here.", 13, MUTED);
+            history.addView(empty);
+        }
+    }
+
+    private void addHomeCard(LinearLayout parent, String heading, String description, Runnable action) {
+        LinearLayout card = vertical();
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(shape(PANEL, 15, Color.rgb(39, 54, 67)));
+        TextView h = label(heading, 16, WHITE); h.setTypeface(null, Typeface.BOLD);
+        TextView d = label(description, 12, MUTED); d.setPadding(0, dp(6), 0, 0);
+        card.addView(h); card.addView(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        parent.addView(card, lp);
+        card.setOnClickListener(v -> action.run());
+    }
+
+    private void showChat() {
+        baseScreen("Omni AI", "Nemotron 3 Ultra");
+        chatScroll = new ScrollView(this);
+        chatScroll.setFillViewport(true);
+        messageList = vertical();
+        messageList.setPadding(dp(14), dp(14), dp(14), dp(18));
+        chatScroll.addView(messageList);
+        content.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        renderMessages();
+
+        LinearLayout composerPanel = vertical();
+        composerPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        composerPanel.setBackgroundColor(BG);
+        composer = new EditText(this);
+        composer.setTextColor(WHITE);
+        composer.setHintTextColor(MUTED);
+        composer.setHint("Message Omni AI");
+        composer.setTextSize(15);
+        composer.setMinLines(1);
+        composer.setMaxLines(5);
+        composer.setPadding(dp(14), dp(12), dp(14), dp(12));
+        composer.setBackground(shape(PANEL, 18, Color.rgb(47, 64, 78)));
+        composerPanel.addView(composer);
+
+        LinearLayout actions = horizontal();
+        TextView model = label("●  Nemotron", 12, CYAN);
+        actions.addView(model, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView stop = label("Stop", 13, MUTED);
+        stop.setPadding(dp(12), dp(10), dp(12), dp(10));
+        stop.setOnClickListener(v -> stopGeneration());
+        actions.addView(stop);
+        TextView send = label("Send  ➤", 14, Color.WHITE);
+        send.setTypeface(null, Typeface.BOLD);
+        send.setPadding(dp(16), dp(10), dp(16), dp(10));
+        send.setBackground(shape(Color.rgb(0, 117, 132), 20, 0));
+        send.setOnClickListener(v -> sendMessage());
+        actions.addView(send);
+        composerPanel.addView(actions);
+        content.addView(composerPanel);
+    }
+
+    private void renderMessages() {
+        messageList.removeAllViews();
+        if (messages.isEmpty()) {
+            TextView welcome = label("Hello. I'm Omni AI.\n\nTell me what you want to create, or paste code and an error for help.", 16, MUTED);
+            welcome.setPadding(dp(12), dp(24), dp(12), dp(24));
+            messageList.addView(welcome);
+        }
+        for (JSONObject m : messages) {
+            String role = m.optString("role", "assistant");
+            String text = m.optString("content", "");
+            boolean user = "user".equals(role);
+            LinearLayout bubble = vertical();
+            bubble.setPadding(dp(14), dp(12), dp(14), dp(12));
+            bubble.setBackground(shape(user ? Color.rgb(25, 48, 58) : PANEL, 14, 0));
+            TextView who = label(user ? "YOU" : "OMNI AI", 10, user ? CYAN : MUTED);
+            who.setTypeface(null, Typeface.BOLD);
+            bubble.addView(who);
+            TextView body = label(text, 14, WHITE);
+            body.setTextIsSelectable(true);
+            body.setPadding(0, dp(7), 0, 0);
+            if (text.contains("```")) body.setTypeface(Typeface.MONOSPACE);
+            bubble.addView(body);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(user ? dp(310) : -1, -2);
+            lp.gravity = user ? Gravity.RIGHT : Gravity.LEFT;
+            lp.bottomMargin = dp(12);
+            messageList.addView(bubble, lp);
+        }
+        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void sendMessage() {
+        if (generating) return;
+        String prompt = composer.getText().toString().trim();
+        if (prompt.isEmpty()) return;
+        if (getEncryptedKey().isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("API key needed")
+                .setMessage("Add your NVIDIA API key in Settings before chatting.")
+                .setPositiveButton("Open settings", (d,w) -> showSettings())
+                .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        composer.setText("");
+        messages.add(message("user", prompt));
+        messages.add(message("assistant", ""));
+        saveConversation();
+        renderMessages();
+        generating = true;
+        worker = new Thread(() -> streamAnswer());
+        worker.start();
+    }
+
+    private JSONObject message(String role, String text) {
+        JSONObject o = new JSONObject();
+        try { o.put("role", role); o.put("content", text); } catch (Exception ignored) {}
+        return o;
+    }
+
+    private void streamAnswer() {
+        HttpURLConnection c = null;
+        try {
+            JSONArray apiMessages = new JSONArray();
+            apiMessages.put(message("system", "You are Omni AI, a helpful AI assistant with strong software engineering and coding skills. Give clear, practical answers. When providing code, use fenced code blocks with the language name."));
+            for (int i = 0; i < messages.size() - 1; i++) apiMessages.put(messages.get(i));
+            JSONObject body = new JSONObject();
+            body.put("model", MODEL);
+            body.put("messages", apiMessages);
+            body.put("temperature", 0.6);
+            body.put("top_p", 0.95);
+            body.put("max_tokens", 4096);
+            body.put("stream", true);
+            body.put("chat_template_kwargs", new JSONObject().put("enable_thinking", true));
+
+            URL url = new URL(BASE + "/chat/completions");
+            c = (HttpURLConnection)url.openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(30000);
+            c.setReadTimeout(120000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Authorization", "Bearer " + getEncryptedKey());
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("Accept", "text/event-stream");
+            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+            c.getOutputStream().write(bytes);
+
+            int code = c.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+            if (code < 200 || code >= 300) {
+                String error = readAll(stream);
+                throw new Exception("NVIDIA HTTP " + code + ": " + error);
+            }
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            String line;
+            StringBuilder answer = new StringBuilder();
+            while ((line = reader.readLine()) != null && generating) {
+                if (!line.startsWith("data:")) continue;
+                String data = line.substring(5).trim();
+                if (data.equals("[DONE]")) break;
+                try {
+                    JSONObject packet = new JSONObject(data);
+                    JSONArray choices = packet.optJSONArray("choices");
+                    if (choices == null || choices.length() == 0) continue;
+                    JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
+                    if (delta == null) continue;
+                    String piece = delta.optString("content", "");
+                    if (!piece.isEmpty()) {
+                        answer.append(piece);
+                        String current = answer.toString();
+                        runOnUiThread(() -> updateLastAssistant(current));
+                    }
+                } catch (JSONException ignored) {}
+            }
+            if (answer.length() == 0 && generating) throw new Exception("The model returned an empty response.");
+        } catch (Exception e) {
+            String error = "Request failed: " + safe(e);
+            runOnUiThread(() -> updateLastAssistant(error));
+        } finally {
+            if (c != null) c.disconnect();
+            generating = false;
+            runOnUiThread(() -> { saveConversation(); renderMessages(); });
+        }
+    }
+
+    private void updateLastAssistant(String value) {
+        if (messages.isEmpty()) return;
+        messages.set(messages.size() - 1, message("assistant", value));
+        renderMessages();
+    }
+
+    private String readAll(InputStream in) throws Exception {
+        if (in == null) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] b = new byte[4096]; int n;
+        while ((n = in.read(b)) != -1) out.write(b, 0, n);
+        return out.toString("UTF-8");
+    }
+
+    private String safe(Exception e) {
+        String s = e.getMessage();
+        if (s == null) s = e.getClass().getSimpleName();
+        String key = getEncryptedKey();
+        if (!key.isEmpty()) s = s.replace(key, "[hidden]");
+        return s.length() > 700 ? s.substring(0, 700) : s;
+    }
+
+    private void stopGeneration() {
+        generating = false;
+        if (worker != null) worker.interrupt();
+        saveConversation();
+    }
+
+    private void showSettings() {
+        baseScreen("Settings", "Provider and model configuration");
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = vertical();
+        body.setPadding(dp(18), dp(20), dp(18), dp(24));
+        scroll.addView(body);
+        content.addView(scroll);
+
+        TextView provider = label("AI PROVIDER", 11, CYAN);
+        body.addView(provider);
+        TextView nvidia = label("NVIDIA NIM", 16, WHITE);
+        nvidia.setTypeface(null, Typeface.BOLD);
+        nvidia.setPadding(0, dp(8), 0, dp(12));
+        body.addView(nvidia);
+
+        TextView keyLabel = label("NVIDIA API KEY", 12, MUTED);
+        body.addView(keyLabel);
+        keyField = new EditText(this);
+        keyField.setSingleLine(true);
+        keyField.setTextColor(WHITE);
+        keyField.setHintTextColor(MUTED);
+        keyField.setHint(getEncryptedKey().isEmpty() ? "Paste your NVIDIA API key" : "API key saved securely");
+        keyField.setInputType(129);
+        keyField.setPadding(dp(12), dp(12), dp(12), dp(12));
+        keyField.setBackground(shape(PANEL, 12, 0));
+        body.addView(keyField);
+
+        addSettingButton(body, "Save API key securely", () -> {
+            String value = keyField.getText().toString().trim();
+            if (value.isEmpty()) { toast("Paste your API key first."); return; }
+            try {
+                saveEncryptedKey(value);
+                keyField.setText("");
+                keyField.setHint("API key saved securely");
+                toast("API key saved on this device.");
+            } catch (Exception e) { toast("Could not save key: " + safe(e)); }
+        });
+        addSettingButton(body, "Remove saved API key", () -> {
+            prefs.edit().remove("key").apply();
+            keyField.setText("");
+            keyField.setHint("Paste your NVIDIA API key");
+            toast("Saved key removed.");
+        });
+
+        TextView modelTitle = label("ACTIVE MODEL", 11, CYAN);
+        modelTitle.setPadding(0, dp(22), 0, dp(8));
+        body.addView(modelTitle);
+        TextView model = label(MODEL, 13, WHITE);
+        model.setPadding(dp(12), dp(14), dp(12), dp(14));
+        model.setBackground(shape(PANEL, 12, 0));
+        body.addView(model);
+        TextView note = label("Nemotron is the active model in this build. Additional providers and multi-model teamwork are not enabled yet.", 12, MUTED);
+        note.setPadding(0, dp(8), 0, dp(14));
+        body.addView(note);
+
+        addSettingButton(body, "Open coding workspace", () -> openWorkspace());
+        addSettingButton(body, "Back to home", () -> showHome());
+    }
+
+    private void addSettingButton(LinearLayout parent, String text, Runnable action) {
+        TextView b = label(text, 14, WHITE);
+        b.setPadding(dp(14), dp(14), dp(14), dp(14));
+        b.setBackground(shape(PANEL, 12, Color.rgb(39, 54, 67)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(9);
+        parent.addView(b, lp);
+        b.setOnClickListener(v -> action.run());
+    }
+
+    private void showDrawer() {
+        String[] items = {"Home", "New chat", "Conversation history", "Coding workspace", "Settings"};
+        new AlertDialog.Builder(this).setTitle("Omni AI").setItems(items, (d, which) -> {
+            if (which == 0) showHome();
+            else if (which == 1) { newConversation(); showChat(); }
+            else if (which == 2) showHistory();
+            else if (which == 3) openWorkspace();
+            else showSettings();
+        }).show();
+    }
+
+    private void showHistory() {
+        JSONArray ids = getHistoryIds();
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
+        for (int i = 0; i < ids.length(); i++) {
+            String id = ids.optString(i);
+            values.add(id);
+            names.add(prefs.getString("title_" + id, "New chat"));
+        }
+        if (names.isEmpty()) { toast("No saved conversations yet."); return; }
+        new AlertDialog.Builder(this).setTitle("Conversation history")
+            .setItems(names.toArray(new String[0]), (d,w) -> {
+                conversationId = values.get(w);
+                prefs.edit().putString("active_conversation", conversationId).apply();
+                loadConversation(); showChat();
+            }).setNegativeButton("Close", null).show();
+    }
+
+    private void newConversation() {
+        conversationId = UUID.randomUUID().toString();
+        messages.clear();
+        prefs.edit().putString("active_conversation", conversationId).apply();
+        saveConversation();
+    }
+
+    private JSONArray getHistoryIds() {
+        try { return new JSONArray(prefs.getString("history_ids", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private void saveConversation() {
+        try {
+            JSONArray a = new JSONArray();
+            for (JSONObject m : messages) a.put(m);
+            prefs.edit().putString("chat_" + conversationId, a.toString())
+                .putString("active_conversation", conversationId).apply();
+            JSONArray ids = getHistoryIds();
+            boolean found = false;
+            for (int i = 0; i < ids.length(); i++) if (ids.optString(i).equals(conversationId)) found = true;
+            if (!found) {
+                JSONArray next = new JSONArray();
+                next.put(conversationId);
+                for (int i = 0; i < ids.length() && i < 29; i++) next.put(ids.optString(i));
+                ids = next;
+            }
+            String name = "New chat";
+            for (JSONObject m : messages) if ("user".equals(m.optString("role"))) {
+                name = m.optString("content", "New chat").replace('\n', ' ');
+                if (name.length() > 34) name = name.substring(0, 34) + "…";
+                break;
+            }
+            prefs.edit().putString("history_ids", ids.toString()).putString("title_" + conversationId, name).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void loadConversation() {
+        messages.clear();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("chat_" + conversationId, "[]"));
+            for (int i = 0; i < a.length(); i++) messages.add(a.getJSONObject(i));
+        } catch (Exception ignored) {}
+    }
+
+    private void openWorkspace() {
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            startActivity(i);
+        } catch (Exception e) { toast("Workspace could not be opened."); }
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private SecretKey getSecretKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(ALIAS)) return (SecretKey)ks.getKey(ALIAS, null);
+        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build());
+        return gen.generateKey();
+    }
+
+    private String getEncryptedKey() {
+        try {
+            String stored = prefs.getString("key", "");
+            if (stored.isEmpty()) return "";
+            String[] parts = stored.split(":", 2);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getSecretKey(),
+                new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
+            return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+
+    private void saveEncryptedKey(String value) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, getSecretKey());
+        byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+        String stored = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(encrypted, Base64.NO_WRAP);
+        prefs.edit().putString("key", stored).apply();
+    }
+}
