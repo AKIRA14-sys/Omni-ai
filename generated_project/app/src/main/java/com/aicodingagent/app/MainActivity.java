@@ -6,6 +6,7 @@ import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -24,11 +25,16 @@ import java.util.zip.*;
 import org.json.*;
 
 public class MainActivity extends Activity {
+    // OMNI_PHONE_ACCESS_STAGE_3_1
     private static final String PREF = "omni_secure";
     private static final String ALIAS = "omni_nvidia_key";
     private static final String BASE = "https://integrate.api.nvidia.com/v1";
     private static final int CREATE_ZIP = 501;
     private static final long MAX_FILE_SIZE = 1024 * 1024;
+private static final int PICK_PHONE_FILE = 502;
+    private static final int PICK_PHONE_FOLDER = 503;
+    private Uri grantedFolderUri = null;
+    private TextView phoneFolderInfo = null;
 
     private SharedPreferences prefs;
     private LinearLayout page;
@@ -47,6 +53,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREF, MODE_PRIVATE);
+        restorePhoneFolderPermission();
         ensureWorkspace();
         buildScreen();
         loadSavedModels();
@@ -193,6 +200,35 @@ public class MainActivity extends Activity {
 
         section("PROJECT FILES");
         page.addView(text("Files are stored in Omni AI's private app storage.", 12));
+
+        section("PHONE FILE ACCESS");
+
+        page.addView(text(
+            "Choose files or folders on your phone. "
+            + "Omni AI only accesses locations you select.",
+            12
+        ));
+
+        Button choosePhoneFile = button("Import a File From My Phone");
+        page.addView(choosePhoneFile);
+        choosePhoneFile.setOnClickListener(v -> choosePhoneFile());
+
+        Button choosePhoneFolder = button("Grant Access to a Phone Folder");
+        page.addView(choosePhoneFolder);
+        choosePhoneFolder.setOnClickListener(v -> choosePhoneFolder());
+
+        Button browsePhoneFolder = button("Browse Granted Phone Folder");
+        page.addView(browsePhoneFolder);
+        browsePhoneFolder.setOnClickListener(v -> browseGrantedFolder());
+
+        phoneFolderInfo = text(
+            "Phone folder access is controlled by Android.",
+            12
+        );
+        page.addView(phoneFolderInfo);
+        updatePhoneFolderLabel(phoneFolderInfo);
+
+
 
         Button newFolder = button("Create Folder");
         page.addView(newFolder);
@@ -1035,6 +1071,303 @@ public class MainActivity extends Activity {
             .setNegativeButton("Cancel", null).show();
     }
 
+
+    // ---------------------------------------------------------
+    // Android phone-file access using Storage Access Framework
+    // ---------------------------------------------------------
+
+    private void choosePhoneFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+        startActivityForResult(intent, PICK_PHONE_FILE);
+    }
+
+    private void choosePhoneFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+        startActivityForResult(intent, PICK_PHONE_FOLDER);
+    }
+
+    private void updatePhoneFolderLabel(TextView label) {
+        if (label == null) return;
+
+        String saved = prefs.getString("phone_folder_uri", "");
+
+        if (saved.isEmpty()) {
+            label.setText("No phone folder has been selected.");
+        } else {
+            label.setText(
+                "A phone folder has been selected. "
+                + "You can browse it below."
+            );
+        }
+    }
+
+    private void restorePhoneFolderPermission() {
+        String saved = prefs.getString("phone_folder_uri", "");
+
+        if (saved.isEmpty()) return;
+
+        try {
+            Uri savedUri = Uri.parse(saved);
+
+            for (android.content.UriPermission permission :
+                    getContentResolver().getPersistedUriPermissions()) {
+
+                if (permission.getUri().equals(savedUri)
+                        && permission.isReadPermission()) {
+                    grantedFolderUri = savedUri;
+                    return;
+                }
+            }
+
+            grantedFolderUri = null;
+
+        } catch (Exception ignored) {
+            grantedFolderUri = null;
+        }
+    }
+
+    private void browseGrantedFolder() {
+        if (grantedFolderUri == null) {
+            String saved = prefs.getString("phone_folder_uri", "");
+
+            if (saved.isEmpty()) {
+                show("Choose a phone folder first.");
+                return;
+            }
+
+            restorePhoneFolderPermission();
+        }
+
+        if (grantedFolderUri == null) {
+            show("Folder permission is unavailable. Select the folder again.");
+            return;
+        }
+
+        browsePhoneFolder(grantedFolderUri, "Selected phone folder");
+    }
+
+    private String getDocumentName(Uri uri) {
+        Cursor cursor = null;
+
+        try {
+            cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+            );
+
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(
+                    OpenableColumns.DISPLAY_NAME
+                );
+
+                if (index >= 0) return cursor.getString(index);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+
+        return "imported-file.txt";
+    }
+
+    private String cleanDocumentName(String name) {
+        if (name == null) name = "imported-file.txt";
+
+        name = name.replace("/", "_")
+            .replace("\\", "_")
+            .replace("..", "_")
+            .trim();
+
+        if (name.isEmpty()) name = "imported-file.txt";
+        if (name.length() > 100) name = name.substring(0, 100);
+
+        return name;
+    }
+
+    private void importPhoneFile(Uri uri) {
+        if (currentProject == null || currentProject.isEmpty()) {
+            show("Create or select a project before importing files.");
+            return;
+        }
+
+        final String name = cleanDocumentName(getDocumentName(uri));
+
+        new Thread(() -> {
+            try {
+                File folder = safeProjectPath("phone-imports");
+
+                if (!folder.exists() && !folder.mkdirs()) {
+                    throw new Exception("Could not create import folder.");
+                }
+
+                File destination = safeProjectPath("phone-imports/" + name);
+
+                if (destination.exists()) {
+                    throw new Exception(
+                        "A file with that name already exists in phone-imports."
+                    );
+                }
+
+                InputStream input =
+                    getContentResolver().openInputStream(uri);
+
+                if (input == null) {
+                    throw new Exception("Android could not open this file.");
+                }
+
+                long total = 0;
+
+                try (InputStream in = input;
+                     OutputStream out =
+                         new FileOutputStream(destination)) {
+
+                    byte[] buffer = new byte[8192];
+                    int count;
+
+                    while ((count = in.read(buffer)) != -1) {
+                        total += count;
+
+                        if (total > MAX_FILE_SIZE) {
+                            throw new Exception(
+                                "Files larger than 1 MB cannot be imported "
+                                + "into the current editor."
+                            );
+                        }
+
+                        out.write(buffer, 0, count);
+                    }
+                }
+
+                runOnUiThread(() -> {
+                    refreshFileList();
+                    openFile("phone-imports/" + name);
+                    show("Phone file imported into your project.");
+                });
+
+            } catch (Exception e) {
+                runOnUiThread(() ->
+                    show("File import failed: " + safeError(e))
+                );
+            }
+        }).start();
+    }
+
+    private void browsePhoneFolder(Uri folderUri, String folderName) {
+        if (grantedFolderUri == null) {
+            show("Grant access to a folder first.");
+            return;
+        }
+
+        try {
+            String documentId =
+                DocumentsContract.getDocumentId(folderUri);
+
+            Uri childrenUri =
+                DocumentsContract.buildChildDocumentsUriUsingTree(
+                    grantedFolderUri,
+                    documentId
+                );
+
+            Cursor cursor = getContentResolver().query(
+                childrenUri,
+                new String[]{
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                },
+                null,
+                null,
+                null
+            );
+
+            if (cursor == null) {
+                throw new Exception("Android could not list this folder.");
+            }
+
+            ArrayList<String> names = new ArrayList<>();
+            ArrayList<Uri> uris = new ArrayList<>();
+            ArrayList<Boolean> directories = new ArrayList<>();
+
+            try {
+                while (cursor.moveToNext()) {
+                    String id = cursor.getString(0);
+                    String name = cursor.getString(1);
+                    String mime = cursor.getString(2);
+
+                    boolean isDirectory =
+                        DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+
+                    names.add(
+                        (isDirectory ? "📁 " : "📄 ") + name
+                    );
+
+                    uris.add(
+                        DocumentsContract.buildDocumentUriUsingTree(
+                            grantedFolderUri,
+                            id
+                        )
+                    );
+
+                    directories.add(isDirectory);
+                }
+            } finally {
+                cursor.close();
+            }
+
+            if (names.isEmpty()) {
+                show("This folder is empty.");
+                return;
+            }
+
+            String[] items = names.toArray(new String[0]);
+
+            new AlertDialog.Builder(this)
+                .setTitle(folderName)
+                .setItems(items, (dialog, which) -> {
+                    Uri selectedUri = uris.get(which);
+                    String selectedName =
+                        names.get(which).substring(2);
+
+                    if (directories.get(which)) {
+                        browsePhoneFolder(
+                            selectedUri,
+                            folderName + " / " + selectedName
+                        );
+                    } else {
+                        new AlertDialog.Builder(this)
+                            .setTitle(selectedName)
+                            .setMessage(
+                                "Import this file into the current Omni AI project?"
+                            )
+                            .setPositiveButton("Import", (d, w) ->
+                                importPhoneFile(selectedUri)
+                            )
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+
+        } catch (Exception e) {
+            show("Folder browsing failed: " + safeError(e));
+        }
+    }
+
     // ---------------------------------------------------------
     // ZIP export using Android's document picker
     // ---------------------------------------------------------
@@ -1054,10 +1387,58 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(
         int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != CREATE_ZIP || resultCode != RESULT_OK ||
-            data == null || data.getData() == null) return;
+
+        if (resultCode != RESULT_OK || data == null
+                || data.getData() == null) return;
 
         Uri uri = data.getData();
+
+        if (requestCode == PICK_PHONE_FILE) {
+            int flags = data.getFlags()
+                & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+
+            try {
+                if (flags != 0) {
+                    getContentResolver().takePersistableUriPermission(
+                        uri, flags
+                    );
+                }
+            } catch (Exception ignored) {}
+
+            importPhoneFile(uri);
+            return;
+        }
+
+        if (requestCode == PICK_PHONE_FOLDER) {
+            int flags = data.getFlags()
+                & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+
+            try {
+                if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+                    throw new Exception("Android did not grant read access.");
+                }
+
+                getContentResolver().takePersistableUriPermission(uri, flags);
+
+                grantedFolderUri = uri;
+
+                prefs.edit()
+                    .putString("phone_folder_uri", uri.toString())
+                    .apply();
+
+                updatePhoneFolderLabel(phoneFolderInfo);
+                show("Phone folder permission saved.");
+
+            } catch (Exception e) {
+                show("Could not save folder permission: " + safeError(e));
+            }
+
+            return;
+        }
+
+        if (requestCode != CREATE_ZIP) return;
+
         String project = currentProject;
         new Thread(() -> {
             try {
