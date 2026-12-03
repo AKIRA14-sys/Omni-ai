@@ -47,6 +47,7 @@ jobs:
         run: |
           set -e
           python3 generate_project.py
+          python3 nvidia_nemotron_test.py
 
       - name: Validate generated files
         run: |
@@ -56,6 +57,7 @@ jobs:
           test -f generated_project/app/build.gradle
           test -f generated_project/app/src/main/AndroidManifest.xml
           test -f generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java
+          grep -q "OMNI_NEMOTRON_STREAM_TEST_V1" generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java
           echo "Android project validation passed."
 
       - name: Generate Gradle wrapper
@@ -100,8 +102,8 @@ jobs:
           gh pr create \
             --base "${{ inputs.target_branch }}" \
             --head "${{ steps.commit.outputs.branch }}" \
-            --title "Update Omni AI Android project" \
-            --body "Updates the generated Omni AI Android project. Review the changes before merging."
+            --title "Add NVIDIA Nemotron streaming test to Omni AI" \
+            --body "Adds a dedicated streaming test for NVIDIA Nemotron 3 Ultra 550B using the API key saved in the app. Review and merge after checking the generated Java changes."
 
   build:
     if: ${{ inputs.operation == 'build' }}
