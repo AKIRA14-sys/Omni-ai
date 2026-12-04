@@ -44,6 +44,39 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn('android:allowBackup="false"', manifest)
         self.assertIn('android:usesCleartextTraffic="false"', manifest)
 
+    def test_nvidia_catalog_registers_models_and_request_options(self):
+        catalog = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/NvidiaModelCatalog.java"
+        ).read_text()
+        chat_activity = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/ChatHomeActivity.java"
+        ).read_text()
+        main_activity = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java"
+        ).read_text()
+        service = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/OmniGenerationService.java"
+        ).read_text()
+
+        for model_id in (
+            "nvidia/nemotron-3.5-bolt-e4b",
+            "moonshotai/kimi-k3.1-pro",
+            "poolside/laguna-xs-2.1",
+            "minimaxai/minimax-m3.1-flash",
+        ):
+            self.assertIn(model_id, catalog)
+
+        self.assertIn('"enable_thinking"', catalog)
+        self.assertIn('"reasoning_effort", "low"', catalog)
+        self.assertIn('"skip_special_tokens", false', catalog)
+        self.assertIn("AutoCompleteTextView model", chat_activity)
+        self.assertIn("modelTestSpinner", main_activity)
+        self.assertIn("NvidiaModelCatalog.applyRequestOptions(", service)
+
     def test_expected_runtime_fixes_are_present(self):
         main_activity = (
             ROOT / "generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java"

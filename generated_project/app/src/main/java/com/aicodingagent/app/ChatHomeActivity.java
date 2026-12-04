@@ -46,7 +46,7 @@ public class ChatHomeActivity extends Activity {
     private static final String KEY_ALIAS = "omni_nvidia_key";
     private static final String CHAT_KEY_ALIAS = "omni_chat_history";
     private static final String DEFAULT_MODEL =
-        "nvidia/nemotron-3-ultra-550b-a55b";
+        NvidiaModelCatalog.NEMOTRON_3_ULTRA;
     private static final int EXPORT_CHAT = 7402;
     private static final int MAX_ATTACHMENTS = 5;
     private static final int MAX_ATTACHMENT_BYTES = 32 * 1024;
@@ -340,7 +340,7 @@ public class ChatHomeActivity extends Activity {
 
         titleView = label("Omni AI", 18, Color.WHITE, true);
         brand.addView(titleView);
-        brand.addView(label("Nemotron 3 Ultra", 11, CYAN, false));
+        brand.addView(label("NVIDIA chat model", 11, CYAN, false));
 
         top.addView(
             brand,
@@ -2094,12 +2094,42 @@ public class ChatHomeActivity extends Activity {
         key.setHintTextColor(Color.GRAY);
         box.addView(key);
 
-        box.addView(label("OpenAI-compatible NVIDIA model ID", 13, Color.LTGRAY, false));
-        EditText model = new EditText(this);
+        box.addView(label(
+            "OpenAI-compatible NVIDIA model ID (pick a suggestion or type one)",
+            13,
+            Color.LTGRAY,
+            false
+        ));
+        AutoCompleteTextView model = new AutoCompleteTextView(this);
         model.setSingleLine(true);
+        model.setThreshold(1);
         model.setInputType(InputType.TYPE_CLASS_TEXT);
         model.setTextColor(Color.WHITE);
-        model.setText(generationPrefs.getString("model", DEFAULT_MODEL));
+        String currentModel = generationPrefs.getString("model", DEFAULT_MODEL);
+        ArrayList<String> modelSuggestions = new ArrayList<>(
+            NvidiaModelCatalog.knownModelIds()
+        );
+        if (!modelSuggestions.contains(currentModel)) {
+            modelSuggestions.add(0, currentModel);
+        }
+        try {
+            JSONArray savedModels = new JSONArray(
+                getSharedPreferences(SECURE_PREF, MODE_PRIVATE)
+                    .getString("models", "[]")
+            );
+            for (int i = 0; i < savedModels.length(); i++) {
+                String savedModel = savedModels.optString(i, "").trim();
+                if (!savedModel.isEmpty() && !modelSuggestions.contains(savedModel)) {
+                    modelSuggestions.add(savedModel);
+                }
+            }
+        } catch (JSONException ignored) {}
+        model.setAdapter(new ArrayAdapter<>(
+            this,
+            android.R.layout.simple_dropdown_item_1line,
+            modelSuggestions
+        ));
+        model.setText(currentModel, false);
         box.addView(model);
 
         box.addView(label("Maximum output tokens (512–32768)", 13, Color.LTGRAY, false));
@@ -2153,7 +2183,7 @@ public class ChatHomeActivity extends Activity {
         box.addView(clearHistory);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("Settings · NVIDIA Nemotron")
+            .setTitle("Settings · NVIDIA model")
             .setView(scroll)
             .setPositiveButton("Save", null)
             .setNeutralButton("Remove key", (d, w) -> {
