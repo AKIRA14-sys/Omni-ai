@@ -69,6 +69,7 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("enqueueRequest(", service)
         self.assertIn('saveStateForConversation(id, "queued"', service)
         self.assertIn("encryptGenerationValue(", service)
+        self.assertIn("decryptPrivateText(", service)
         self.assertIn("ACTION_CANCEL_QUEUED", chat_activity)
         self.assertIn('intent.getStringExtra("model_id")', service)
         self.assertIn("activeModel = model", service)

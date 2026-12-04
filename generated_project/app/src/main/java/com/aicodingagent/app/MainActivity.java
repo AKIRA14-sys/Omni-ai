@@ -2127,7 +2127,7 @@ public class MainActivity extends Activity {
 
             String combined = previous + "\n\n[" + new Date().toString() + "]\n" + message;
             byte[] clear = combined.getBytes(StandardCharsets.UTF_8);
-            int maximumClearBytes = MAX_FILE_SIZE / 2;
+            int maximumClearBytes = (int) (MAX_FILE_SIZE / 2);
             if (clear.length > maximumClearBytes) {
                 int start = clear.length - maximumClearBytes;
                 while (start < clear.length

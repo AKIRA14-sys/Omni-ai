@@ -1179,6 +1179,29 @@ public class OmniGenerationService extends Service {
         return encryptGenerationValue(this, clearText);
     }
 
+    private String decryptPrivateText(String encryptedText) {
+        if (encryptedText == null || encryptedText.isEmpty()
+                || !encryptedText.startsWith("v1:")) {
+            return null;
+        }
+        try {
+            String[] parts = encryptedText.substring(3).split(":", 2);
+            if (parts.length != 2) return null;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getSecretKey(STATE_KEY_ALIAS),
+                new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))
+            );
+            return new String(
+                cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)),
+                StandardCharsets.UTF_8
+            );
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static String encryptGenerationValue(Context context, String clearText) {
         if (clearText == null || clearText.isEmpty()) return "";
         try {
