@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+
+# Android / Gradle generated artifacts
+.gradle/
+**/.gradle/
+**/build/
+local.properties
+*.iml
+
+# Local output / IDE state
+.idea/
+.DS_Store
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+secrets.properties
+keystore.properties

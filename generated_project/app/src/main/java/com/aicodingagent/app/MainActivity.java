@@ -20,6 +20,7 @@ import java.net.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 
@@ -29,6 +30,7 @@ public class MainActivity extends Activity {
     // OMNI_PHONE_ACCESS_STAGE_3_1
     private static final String PREF = "omni_secure";
     private static final String ALIAS = "omni_nvidia_key";
+    private static final String HISTORY_ALIAS = "omni_workspace_history";
     private static final String BASE = "https://integrate.api.nvidia.com/v1";
     private static final int CREATE_ZIP = 501;
     private static final long MAX_FILE_SIZE = 1024 * 1024;
@@ -57,6 +59,12 @@ public class MainActivity extends Activity {
     private String currentProject = "";
     private String currentFile = "";
     private String pendingAiContent = "";
+    private String pendingAiOriginal = "";
+    private String pendingAiProject = "";
+    private String pendingAiFile = "";
+    private boolean pendingAiAvailable = false;
+    private boolean pendingAiApplied = false;
+    private boolean pendingAiSaved = false;
 
     private boolean running = false;
     private boolean loadingProjects = false;
@@ -295,6 +303,10 @@ public class MainActivity extends Activity {
         page.addView(saveFile);
         saveFile.setOnClickListener(v -> saveCurrentFile());
 
+        Button undoSave = button("Undo Last Saved Change");
+        page.addView(undoSave);
+        undoSave.setOnClickListener(v -> undoLastSavedChange());
+
         Button renameFile = button("Rename Current File");
         page.addView(renameFile);
         renameFile.setOnClickListener(v -> renameCurrentFileDialog());
@@ -314,18 +326,39 @@ public class MainActivity extends Activity {
         page.addView(askCoding);
         askCoding.setOnClickListener(v -> askCodingToEdit());
 
+        Button previewAi = button("Preview AI Changes");
+        page.addView(previewAi);
+        previewAi.setOnClickListener(v -> previewAiDiff());
+
         Button acceptAi = button("Use AI Proposal in Editor");
         page.addView(acceptAi);
 
         acceptAi.setOnClickListener(v -> {
-            if (pendingAiContent.isEmpty()) {
+            if (!pendingAiAvailable) {
                 show("There is no AI proposal to use.");
                 return;
             }
 
+            if (!currentProject.equals(pendingAiProject)
+                    || !currentFile.equals(pendingAiFile)) {
+                show("Open the original project file before applying this proposal.");
+                return;
+            }
+
+            if (!editor.getText().toString().equals(pendingAiOriginal)) {
+                show("The editor changed after this proposal was requested. Review the diff and request a fresh proposal to avoid overwriting edits.");
+                return;
+            }
+
             editor.setText(pendingAiContent);
+            pendingAiApplied = true;
+            pendingAiSaved = false;
             show("Proposal placed in the editor. Review it and save when ready.");
         });
+
+        Button rejectAi = button("Reject AI Proposal");
+        page.addView(rejectAi);
+        rejectAi.setOnClickListener(v -> rejectAiProposal());
 
         section("PROJECT CHAT HISTORY");
 
@@ -417,7 +450,8 @@ public class MainActivity extends Activity {
 
         if (m == null) return e.getClass().getSimpleName();
 
-        m = m.replace(getEncryptedKey(), "[hidden]");
+        String key = getEncryptedKey();
+        if (!key.isEmpty()) m = m.replace(key, "[hidden]");
 
         return m.length() > 500 ? m.substring(0, 500) : m;
     }
@@ -427,11 +461,15 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------
 
     private SecretKey getSecretKey() throws Exception {
+        return getSecretKey(ALIAS);
+    }
+
+    private SecretKey getSecretKey(String alias) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
 
-        if (ks.containsAlias(ALIAS)) {
-            return (SecretKey) ks.getKey(ALIAS, null);
+        if (ks.containsAlias(alias)) {
+            return (SecretKey) ks.getKey(alias, null);
         }
 
         KeyGenerator generator = KeyGenerator.getInstance(
@@ -439,14 +477,12 @@ public class MainActivity extends Activity {
         );
 
         generator.init(new KeyGenParameterSpec.Builder(
-            ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT |
             KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(
-                KeyProperties.ENCRYPTION_PADDING_NONE
-            )
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
             .build()
         );
@@ -1011,7 +1047,12 @@ public class MainActivity extends Activity {
     }
 
     private File safeProjectPath(String relative) throws Exception {
-        if (currentProject.isEmpty()) {
+        return safeProjectPath(currentProject, relative);
+    }
+
+    private File safeProjectPath(String project, String relative)
+        throws Exception {
+        if (project == null || project.isEmpty()) {
             throw new Exception("Select a project first.");
         }
 
@@ -1029,7 +1070,7 @@ public class MainActivity extends Activity {
             throw new Exception("That path is not allowed.");
         }
 
-        File root = projectDirectory(currentProject).getCanonicalFile();
+        File root = projectDirectory(project).getCanonicalFile();
         File target = new File(root, clean).getCanonicalFile();
 
         String rootPath = root.getPath() + File.separator;
@@ -1167,7 +1208,8 @@ public class MainActivity extends Activity {
                         throw new Exception("Invalid project name.");
                     }
 
-                    File oldDir = projectDirectory(currentProject);
+                    String previousProject = currentProject;
+                    File oldDir = projectDirectory(previousProject);
                     File newDir = projectDirectory(name);
 
                     if (newDir.exists()) {
@@ -1176,6 +1218,15 @@ public class MainActivity extends Activity {
 
                     if (!oldDir.renameTo(newDir)) {
                         throw new Exception("Could not rename project.");
+                    }
+
+                    if (previousProject.equals(
+                            prefs.getString("undo_project", ""))) {
+                        prefs.edit().putString("undo_project", name).apply();
+                    }
+                    if (pendingAiAvailable
+                            && pendingAiProject.equals(previousProject)) {
+                        pendingAiProject = name;
                     }
 
                     currentProject = name;
@@ -1206,7 +1257,13 @@ public class MainActivity extends Activity {
             )
             .setPositiveButton("Delete", (d, w) -> {
                 try {
-                    deleteTree(projectDirectory(currentProject));
+                    String deletedProject = currentProject;
+                    deleteTree(projectDirectory(deletedProject));
+
+                    if (deletedProject.equals(
+                            prefs.getString("undo_project", ""))) {
+                        clearUndoRecord();
+                    }
 
                     currentProject = "";
                     currentFile = "";
@@ -1332,6 +1389,11 @@ public class MainActivity extends Activity {
         });
 
         for (File child : children) {
+            if (child.getName().equals(".omni-chat-history.enc")
+                    || child.getName().equals(".omni-chat-history.txt")) {
+                continue;
+            }
+
             String path = relative.isEmpty()
                 ? child.getName()
                 : relative + "/" + child.getName();
@@ -1436,6 +1498,24 @@ public class MainActivity extends Activity {
         return out.toString("UTF-8");
     }
 
+    private String readHistoryTail(File file) throws Exception {
+        int maximumBytes = (int) (MAX_FILE_SIZE / 2);
+        long start = Math.max(0L, file.length() - maximumBytes);
+        byte[] data = new byte[(int) (file.length() - start)];
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            input.seek(start);
+            input.readFully(data);
+        }
+
+        int offset = 0;
+        if (start > 0) {
+            while (offset < data.length && (data[offset] & 0xC0) == 0x80) {
+                offset++;
+            }
+        }
+        return new String(data, offset, data.length - offset, StandardCharsets.UTF_8);
+    }
+
     private void writeUtf8(File file, String content) throws Exception {
         byte[] data = content.getBytes(StandardCharsets.UTF_8);
 
@@ -1471,6 +1551,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    private File lastUndoBackup() {
+        return new File(getFilesDir(), "workspace-undo/last.txt");
+    }
+
+    private String sha256(String value) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+            .digest(value.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(digest, Base64.NO_WRAP);
+    }
+
+    private void clearUndoRecord() {
+        File backup = lastUndoBackup();
+        if (backup.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            backup.delete();
+        }
+        prefs.edit()
+            .remove("undo_project")
+            .remove("undo_file")
+            .remove("undo_existed")
+            .remove("undo_after_sha256")
+            .apply();
+    }
+
+    private void saveUndoBackup(
+        String project,
+        String relativePath,
+        String previous,
+        boolean previouslyExisted,
+        String savedContent
+    ) throws Exception {
+        File backup = lastUndoBackup();
+        File parent = backup.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new Exception("Could not create a recovery backup.");
+        }
+
+        try (OutputStream out = new FileOutputStream(backup)) {
+            out.write(previous.getBytes(StandardCharsets.UTF_8));
+        }
+
+        prefs.edit()
+            .putString("undo_project", project)
+            .putString("undo_file", relativePath)
+            .putBoolean("undo_existed", previouslyExisted)
+            .putString("undo_after_sha256", sha256(savedContent))
+            .apply();
+    }
+
     private void saveCurrentFile() {
         if (currentFile.isEmpty()) {
             show("Open or create a file first.");
@@ -1479,13 +1608,114 @@ public class MainActivity extends Activity {
 
         try {
             File file = safeProjectPath(currentFile);
+            if (file.isDirectory()) {
+                throw new Exception("The selected path is a folder, not a file.");
+            }
 
-            writeUtf8(file, editor.getText().toString());
+            String updated = editor.getText().toString();
+            boolean previouslyExisted = file.isFile();
+            String previous = previouslyExisted ? readUtf8(file) : "";
+            boolean changed = !previouslyExisted || !previous.equals(updated);
 
-            show("File saved.");
+            if (changed) {
+                saveUndoBackup(
+                    currentProject,
+                    currentFile,
+                    previous,
+                    previouslyExisted,
+                    updated
+                );
+            }
 
+            writeUtf8(file, updated);
+            if (pendingAiAvailable
+                    && pendingAiApplied
+                    && currentProject.equals(pendingAiProject)
+                    && currentFile.equals(pendingAiFile)
+                    && updated.equals(pendingAiContent)
+                    && changed) {
+                pendingAiSaved = true;
+            }
+            show("File saved. The previous saved state can be undone once.");
         } catch (Exception e) {
             show(safeError(e));
+        }
+    }
+
+    private boolean restoreUndoRecord() throws Exception {
+        String project = prefs.getString("undo_project", "");
+        String relativePath = prefs.getString("undo_file", "");
+        File backup = lastUndoBackup();
+        if (project.isEmpty() || relativePath.isEmpty() || !backup.isFile()) {
+            return false;
+        }
+
+        File target = safeProjectPath(project, relativePath);
+        if (!target.isFile()) return false;
+
+        String current = readUtf8(target);
+        String expectedHash = prefs.getString("undo_after_sha256", "");
+        if (!expectedHash.isEmpty() && !expectedHash.equals(sha256(current))) {
+            return false;
+        }
+
+        String previous = readUtf8(backup);
+        boolean previouslyExisted = prefs.getBoolean("undo_existed", true);
+        boolean editorMatchesSavedFile = currentProject.equals(project)
+            && currentFile.equals(relativePath)
+            && editor.getText().toString().equals(current);
+
+        if (previouslyExisted) {
+            writeUtf8(target, previous);
+        } else if (!target.delete()) {
+            throw new Exception("Could not remove the newly created file.");
+        }
+
+        if (editorMatchesSavedFile) {
+            editor.setText(previouslyExisted ? previous : "");
+        }
+        if (!previouslyExisted
+                && editorMatchesSavedFile
+                && currentProject.equals(project)
+                && currentFile.equals(relativePath)) {
+            currentFile = "";
+            if (currentFileLabel != null) currentFileLabel.setText("No file selected.");
+        }
+
+        clearUndoRecord();
+        refreshFileList();
+        return true;
+    }
+
+    private boolean restoreSavedProposal() throws Exception {
+        if (!pendingAiProject.equals(prefs.getString("undo_project", ""))
+                || !pendingAiFile.equals(prefs.getString("undo_file", ""))) {
+            return false;
+        }
+        File target = safeProjectPath(pendingAiProject, pendingAiFile);
+        if (!target.isFile() || !readUtf8(target).equals(pendingAiContent)) {
+            return false;
+        }
+        return restoreUndoRecord();
+    }
+
+    private void undoLastSavedChange() {
+        String project = prefs.getString("undo_project", "");
+        String relativePath = prefs.getString("undo_file", "");
+        File backup = lastUndoBackup();
+        if (project.isEmpty() || relativePath.isEmpty() || !backup.isFile()) {
+            show("There is no saved change to undo.");
+            return;
+        }
+
+        try {
+            if (!restoreUndoRecord()) {
+                show("Undo was not applied because the saved file changed after the recorded save.");
+                return;
+            }
+            show("Last saved change restored.");
+        } catch (Exception e) {
+            show("Undo failed: " + safeError(e));
         }
     }
 
@@ -1503,11 +1733,10 @@ public class MainActivity extends Activity {
             .setView(input)
             .setPositiveButton("Rename", (d, w) -> {
                 try {
-                    File oldFile = safeProjectPath(currentFile);
-
-                    File newFile = safeProjectPath(
-                        input.getText().toString().trim()
-                    );
+                    String previousFile = currentFile;
+                    String nextFile = input.getText().toString().trim();
+                    File oldFile = safeProjectPath(previousFile);
+                    File newFile = safeProjectPath(nextFile);
 
                     if (newFile.exists()) {
                         throw new Exception("Destination already exists.");
@@ -1523,7 +1752,16 @@ public class MainActivity extends Activity {
                         throw new Exception("Could not rename file.");
                     }
 
-                    currentFile = input.getText().toString().trim();
+                    if (currentProject.equals(prefs.getString("undo_project", ""))
+                            && previousFile.equals(prefs.getString("undo_file", ""))) {
+                        prefs.edit().putString("undo_file", nextFile).apply();
+                    }
+                    if (pendingAiAvailable
+                            && currentProject.equals(pendingAiProject)
+                            && previousFile.equals(pendingAiFile)) {
+                        pendingAiFile = nextFile;
+                    }
+                    currentFile = nextFile;
 
                     currentFileLabel.setText("Editing: " + currentFile);
 
@@ -1550,10 +1788,24 @@ public class MainActivity extends Activity {
             .setMessage("This permanently deletes " + currentFile + ".")
             .setPositiveButton("Delete", (d, w) -> {
                 try {
-                    File file = safeProjectPath(currentFile);
+                    String deletedFile = currentFile;
+                    File file = safeProjectPath(deletedFile);
 
                     if (!file.delete()) {
                         throw new Exception("Could not delete file.");
+                    }
+
+                    if (currentProject.equals(prefs.getString("undo_project", ""))
+                            && deletedFile.equals(prefs.getString("undo_file", ""))) {
+                        clearUndoRecord();
+                    }
+                    if (pendingAiAvailable
+                            && currentProject.equals(pendingAiProject)
+                            && deletedFile.equals(pendingAiFile)) {
+                        pendingAiAvailable = false;
+                        pendingAiContent = "";
+                        pendingAiApplied = false;
+                        pendingAiSaved = false;
                     }
 
                     currentFile = "";
@@ -1578,6 +1830,132 @@ public class MainActivity extends Activity {
     // Coding AI file assistance
     // ---------------------------------------------------------
 
+    private void previewAiDiff() {
+        if (!pendingAiAvailable) {
+            show("There is no AI proposal to compare.");
+            return;
+        }
+        output.setText(buildUnifiedDiff(
+            pendingAiOriginal,
+            pendingAiContent,
+            pendingAiFile
+        ));
+    }
+
+    private void rejectAiProposal() {
+        if (!pendingAiAvailable) {
+            show("There is no pending AI proposal to reject.");
+            return;
+        }
+
+        boolean wasSaved = pendingAiSaved;
+        boolean restoredSavedFile = false;
+        boolean restoredEditor = false;
+        if (wasSaved) {
+            boolean editorShowedProposal = currentProject.equals(pendingAiProject)
+                && currentFile.equals(pendingAiFile)
+                && editor.getText().toString().equals(pendingAiContent);
+            try {
+                restoredSavedFile = restoreSavedProposal();
+                restoredEditor = restoredSavedFile && editorShowedProposal;
+            } catch (Exception e) {
+                show("Could not reject the saved proposal safely: " + safeError(e));
+                return;
+            }
+        }
+        if (pendingAiApplied && !wasSaved
+                && currentProject.equals(pendingAiProject)
+                && currentFile.equals(pendingAiFile)
+                && editor.getText().toString().equals(pendingAiContent)) {
+            editor.setText(pendingAiOriginal);
+            restoredEditor = true;
+        }
+
+        boolean applied = pendingAiApplied;
+        pendingAiAvailable = false;
+        pendingAiContent = "";
+        pendingAiOriginal = "";
+        pendingAiProject = "";
+        pendingAiFile = "";
+        pendingAiApplied = false;
+        pendingAiSaved = false;
+
+        String outcome;
+        String statusMessage;
+        if (wasSaved && restoredSavedFile) {
+            outcome = restoredEditor
+                ? "AI proposal rejected. The saved file and editor were restored to the previous version."
+                : "AI proposal rejected. The saved file was restored; unsaved editor text was left unchanged.";
+            statusMessage = "Saved AI proposal rejected and previous file version restored.";
+        } else if (wasSaved) {
+            outcome = "AI proposal rejected, but the saved file no longer matches the proposal or undo record. No saved content was overwritten; review the file before using Undo Last Saved Change.";
+            statusMessage = "Proposal dismissed without changing the saved file; its contents changed since the proposal was saved.";
+        } else if (restoredEditor) {
+            outcome = "AI proposal rejected. The original editor text was restored; the saved file was unchanged.";
+            statusMessage = "AI proposal rejected and original editor text restored.";
+        } else if (applied) {
+            outcome = "AI proposal discarded. Existing editor text was left unchanged; the saved file was not changed by rejection.";
+            statusMessage = "AI proposal rejected; no saved file was changed.";
+        } else {
+            outcome = "AI proposal rejected. The saved file was not changed.";
+            statusMessage = "AI proposal rejected; no saved file was changed.";
+        }
+        output.setText(outcome);
+        show(statusMessage);
+    }
+
+    private String buildUnifiedDiff(String original, String updated, String path) {
+        String[] before = (original == null ? "" : original).split("\\n", -1);
+        String[] after = (updated == null ? "" : updated).split("\\n", -1);
+
+        if (before.length > 700 || after.length > 700
+                || (long) before.length * (long) after.length > 350000L) {
+            return "AI proposal for " + path + " is too large for an in-app line diff. " +
+                "Review the full proposed content below before applying it.\n\n" +
+                "--- PROPOSED CONTENT ---\n" + updated;
+        }
+
+        int[][] lcs = new int[before.length + 1][after.length + 1];
+        for (int i = before.length - 1; i >= 0; i--) {
+            for (int j = after.length - 1; j >= 0; j--) {
+                lcs[i][j] = before[i].equals(after[j])
+                    ? lcs[i + 1][j + 1] + 1
+                    : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+            }
+        }
+
+        StringBuilder diff = new StringBuilder()
+            .append("--- a/").append(path).append('\n')
+            .append("+++ b/").append(path).append('\n');
+        int i = 0;
+        int j = 0;
+        int lines = 0;
+        while (i < before.length || j < after.length) {
+            if (i < before.length && j < after.length
+                    && before[i].equals(after[j])) {
+                diff.append("  ").append(before[i]).append('\n');
+                i++;
+                j++;
+            } else if (j < after.length
+                    && (i == before.length || lcs[i][j + 1] >= lcs[i + 1][j])) {
+                diff.append("+ ").append(after[j++]).append('\n');
+            } else {
+                diff.append("- ").append(before[i++]).append('\n');
+            }
+
+            if (++lines >= 3000) {
+                diff.append("… diff truncated …\n");
+                break;
+            }
+        }
+
+        if (before.length == after.length &&
+                Arrays.equals(before, after)) {
+            return "No changes in the AI proposal for " + path + ".";
+        }
+        return diff.toString();
+    }
+
     private void askCodingToEdit() {
         if (running) {
             show("An AI request is already running.");
@@ -1598,6 +1976,7 @@ public class MainActivity extends Activity {
 
         final String key = getEncryptedKey();
         final String model = selected(codingModel);
+        final String project = currentProject;
         final String path = currentFile;
         final String original = editor.getText().toString();
 
@@ -1612,7 +1991,13 @@ public class MainActivity extends Activity {
         }
 
         running = true;
+        pendingAiAvailable = false;
         pendingAiContent = "";
+        pendingAiOriginal = original;
+        pendingAiProject = project;
+        pendingAiFile = path;
+        pendingAiApplied = false;
+        pendingAiSaved = false;
 
         show("Coding AI is preparing a proposed file update...");
 
@@ -1649,7 +2034,11 @@ public class MainActivity extends Activity {
                 final String proposal = cleaned;
 
                 runOnUiThread(() -> {
+                    pendingAiAvailable = true;
                     pendingAiContent = proposal;
+                    pendingAiOriginal = original;
+                    pendingAiProject = project;
+                    pendingAiFile = path;
 
                     output.setText(
                         "CODING AI PROPOSAL\n\n" + proposal +
@@ -1658,6 +2047,7 @@ public class MainActivity extends Activity {
                     );
 
                     addChat(
+                        project,
                         "User: " + instruction +
                         "\n\nCoding AI proposal:\n" + proposal
                     );
@@ -1687,26 +2077,82 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------
 
     private File historyFile() throws Exception {
-        return safeProjectPath(".omni-chat-history.txt");
+        return historyFile(currentProject);
+    }
+
+    private File historyFile(String project) throws Exception {
+        return safeProjectPath(project, ".omni-chat-history.enc");
+    }
+
+    private File legacyHistoryFile(String project) throws Exception {
+        return safeProjectPath(project, ".omni-chat-history.txt");
+    }
+
+    private String encryptWorkspaceHistory(String clearText) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, getSecretKey(HISTORY_ALIAS));
+        byte[] encrypted = cipher.doFinal(clearText.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
+            + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP);
+    }
+
+    private String decryptWorkspaceHistory(String stored) throws Exception {
+        String[] parts = stored.split(":", 2);
+        if (parts.length != 2) throw new Exception("Invalid encrypted project history.");
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getSecretKey(HISTORY_ALIAS),
+            new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))
+        );
+        return new String(
+            cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)),
+            StandardCharsets.UTF_8
+        );
     }
 
     private void addChat(String message) {
-        if (currentProject.isEmpty()) return;
+        addChat(currentProject, message);
+    }
+
+    private void addChat(String project, String message) {
+        if (project == null || project.isEmpty()) return;
 
         try {
-            File f = historyFile();
+            File encryptedFile = historyFile(project);
+            File legacyFile = legacyHistoryFile(project);
+            String previous = encryptedFile.exists()
+                ? decryptWorkspaceHistory(readUtf8(encryptedFile))
+                : (legacyFile.exists() ? readHistoryTail(legacyFile) : "");
 
-            try (FileOutputStream out = new FileOutputStream(f, true)) {
-                String entry =
-                    "\n\n[" + new Date().toString() + "]\n" + message;
-
-                out.write(entry.getBytes(StandardCharsets.UTF_8));
+            String combined = previous + "\n\n[" + new Date().toString() + "]\n" + message;
+            byte[] clear = combined.getBytes(StandardCharsets.UTF_8);
+            int maximumClearBytes = MAX_FILE_SIZE / 2;
+            if (clear.length > maximumClearBytes) {
+                int start = clear.length - maximumClearBytes;
+                while (start < clear.length
+                        && (clear[start] & 0xC0) == 0x80) {
+                    start++;
+                }
+                combined = new String(
+                    clear,
+                    start,
+                    clear.length - start,
+                    StandardCharsets.UTF_8
+                );
             }
 
+            byte[] encrypted = encryptWorkspaceHistory(combined)
+                .getBytes(StandardCharsets.UTF_8);
+            try (FileOutputStream out = new FileOutputStream(encryptedFile)) {
+                out.write(encrypted);
+            }
+            if (legacyFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                legacyFile.delete();
+            }
         } catch (Exception e) {
-            runOnUiThread(() ->
-                show("Could not save chat history.")
-            );
+            runOnUiThread(() -> show("Could not encrypt and save project chat history."));
         }
     }
 
@@ -1718,10 +2164,16 @@ public class MainActivity extends Activity {
 
         try {
             File f = historyFile();
-
-            String history = f.exists()
-                ? readUtf8(f)
-                : "No chat history yet.";
+            File legacy = legacyHistoryFile(currentProject);
+            String history;
+            if (f.exists()) {
+                history = decryptWorkspaceHistory(readUtf8(f));
+            } else if (legacy.exists()) {
+                history = readHistoryTail(legacy);
+                addChat(currentProject, "Legacy project chat history migrated to encrypted storage.");
+            } else {
+                history = "No chat history yet.";
+            }
 
             TextView view = text(history, 13);
             view.setTextIsSelectable(true);
@@ -1754,8 +2206,10 @@ public class MainActivity extends Activity {
             .setPositiveButton("Clear", (d, w) -> {
                 try {
                     File f = historyFile();
+                    File legacy = legacyHistoryFile(currentProject);
 
-                    if (f.exists() && !f.delete()) {
+                    if ((f.exists() && !f.delete())
+                            || (legacy.exists() && !legacy.delete())) {
                         throw new Exception("Could not clear history.");
                     }
 
@@ -1918,18 +2372,23 @@ public class MainActivity extends Activity {
             return;
         }
 
-        final String name = cleanDocumentName(getDocumentName(uri));
+        final String project = currentProject;
 
         new Thread(() -> {
+            File temporary = null;
+
             try {
-                File folder = safeProjectPath("phone-imports");
+                String name = cleanDocumentName(getDocumentName(uri));
+                File folder = safeProjectPath(project, "phone-imports");
 
                 if (!folder.exists() && !folder.mkdirs()) {
                     throw new Exception("Could not create import folder.");
                 }
 
-                File destination =
-                    safeProjectPath("phone-imports/" + name);
+                File destination = safeProjectPath(
+                    project,
+                    "phone-imports/" + name
+                );
 
                 if (destination.exists()) {
                     throw new Exception(
@@ -1937,21 +2396,22 @@ public class MainActivity extends Activity {
                     );
                 }
 
+                temporary = new File(
+                    folder,
+                    ".import-" + UUID.randomUUID() + ".tmp"
+                );
+
                 InputStream input =
                     getContentResolver().openInputStream(uri);
 
                 if (input == null) {
-                    throw new Exception(
-                        "Android could not open this file."
-                    );
+                    throw new Exception("Android could not open this file.");
                 }
 
                 long total = 0;
 
                 try (InputStream in = input;
-                     OutputStream out =
-                        new FileOutputStream(destination)) {
-
+                     OutputStream out = new FileOutputStream(temporary)) {
                     byte[] buffer = new byte[8192];
                     int count;
 
@@ -1969,20 +2429,32 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                if (!temporary.renameTo(destination)) {
+                    throw new Exception("Could not finalize the imported file.");
+                }
+
+                final String relativePath = "phone-imports/" + name;
+
                 runOnUiThread(() -> {
-                    refreshFileList();
+                    if (project.equals(currentProject)) {
+                        refreshFileList();
+                        openFile(relativePath);
+                    }
 
-                    openFile("phone-imports/" + name);
-
-                    show("Phone file imported into your project.");
+                    show("Phone file imported into project " + project + ".");
                 });
 
             } catch (Exception e) {
+                if (temporary != null && temporary.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    temporary.delete();
+                }
+
                 runOnUiThread(() ->
                     show("File import failed: " + safeError(e))
                 );
             }
-        }).start();
+        }, "OmniPhoneFileImport").start();
     }
 
     private void browsePhoneFolder(Uri folderUri, String folderName) {
@@ -1992,8 +2464,9 @@ public class MainActivity extends Activity {
         }
 
         try {
-            String documentId =
-                DocumentsContract.getDocumentId(folderUri);
+            String documentId = folderUri.equals(grantedFolderUri)
+                ? DocumentsContract.getTreeDocumentId(folderUri)
+                : DocumentsContract.getDocumentId(folderUri);
 
             Uri childrenUri =
                 DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -2227,6 +2700,11 @@ public class MainActivity extends Activity {
         if (children == null) return;
 
         for (File child : children) {
+            if (child.getName().equals(".omni-chat-history.enc")
+                    || child.getName().equals(".omni-chat-history.txt")) {
+                continue;
+            }
+
             if (child.isDirectory()) {
                 zipDirectory(root, child, zip);
 
@@ -2261,6 +2739,7 @@ public class MainActivity extends Activity {
         }
 
         final String prompt = promptValue.trim();
+        final String project = currentProject;
         final String key = getEncryptedKey();
 
         final String main = selected(mainModel);
@@ -2372,6 +2851,7 @@ public class MainActivity extends Activity {
                     output.setText(result);
 
                     addChat(
+                        project,
                         "AI team request:\n" + prompt +
                         "\n\nAI team response:\n" + result
                     );
@@ -2384,7 +2864,7 @@ public class MainActivity extends Activity {
 
                 runOnUiThread(() -> {
                     output.setText(error);
-                    addChat(error);
+                    addChat(project, error);
                     show("AI team request failed.");
                 });
 

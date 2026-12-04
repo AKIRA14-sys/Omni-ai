@@ -1,7 +1,9 @@
-
 name: Omni AI Android Pipeline
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
     inputs:
       operation:
@@ -18,103 +20,49 @@ on:
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: omni-ai-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  generate:
-    if: ${{ inputs.operation == 'generate' }}
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.target_branch }}
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Generate Android project
+      - name: Run repository checks
         run: |
-          set -e
-          python3 generate_project.py
-          python3 nvidia_nemotron_test.py
-
-      - name: Validate generated files
-        run: |
-          set -e
-          test -f generated_project/settings.gradle
-          test -f generated_project/build.gradle
-          test -f generated_project/app/build.gradle
-          test -f generated_project/app/src/main/AndroidManifest.xml
-          test -f generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java
-          grep -q "OMNI_NEMOTRON_STREAM_TEST_V1" generated_project/app/src/main/java/com/aicodingagent/app/MainActivity.java
-          echo "Android project validation passed."
-
-      - name: Generate Gradle wrapper
-        working-directory: generated_project
-        run: |
-          set -e
-          gradle wrapper --gradle-version 8.7
-          chmod +x gradlew
-          test -f gradle/wrapper/gradle-wrapper.jar
-          test -f gradle/wrapper/gradle-wrapper.properties
-
-      - name: Create branch and commit
-        id: commit
-        run: |
-          set -e
-
-          BRANCH="omni-ai/update-${GITHUB_RUN_ID}"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git checkout -b "$BRANCH"
-          git add generated_project
-
-          if git diff --cached --quiet; then
-            echo "No generated project changes to commit."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          git commit -m "Update Omni AI Android project"
-          git push origin "$BRANCH"
-
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Create pull request
-        if: steps.commit.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh pr create \
-            --base "${{ inputs.target_branch }}" \
-            --head "${{ steps.commit.outputs.branch }}" \
-            --title "Add NVIDIA Nemotron streaming test to Omni AI" \
-            --body "Adds a dedicated streaming test for NVIDIA Nemotron 3 Ultra 550B using the API key saved in the app. Review and merge after checking the generated Java changes."
+          set -euo pipefail
+          python3 -m py_compile generate_project.py nvidia_nemotron_test.py
+          python3 -m unittest discover -s tests -v
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ET.parse("generated_project/app/src/main/AndroidManifest.xml")
+          print("Android manifest XML is valid.")
+          PY
 
   build:
-    if: ${{ inputs.operation == 'build' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.operation == 'build' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
-
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.target_branch }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_branch || github.ref }}
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -129,18 +77,13 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          set -e
+          set -euo pipefail
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Validate project
-        run: |
-          set -e
-          test -f generated_project/gradlew
-          test -f generated_project/app/build.gradle
 
       - name: Build APK
         working-directory: generated_project
         run: |
+          set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
@@ -151,3 +94,102 @@ jobs:
           path: generated_project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  generate:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'generate' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+    steps:
+      - name: Validate target branch name
+        run: |
+          set -euo pipefail
+          git check-ref-format --branch "$TARGET_BRANCH" >/dev/null
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Generate Android project
+        run: |
+          set -euo pipefail
+          python3 generate_project.py
+          python3 nvidia_nemotron_test.py
+          if [ -d tests ]; then
+            python3 -m unittest discover -s tests -v
+          else
+            echo "No test suite exists on the selected target branch yet."
+          fi
+
+      - name: Validate and build generated project
+        working-directory: generated_project
+        run: |
+          set -euo pipefail
+          test -f settings.gradle
+          test -f build.gradle
+          test -f app/build.gradle
+          test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/com/aicodingagent/app/MainActivity.java
+          grep -q "OMNI_NEMOTRON_STREAM_TEST_V1" app/src/main/java/com/aicodingagent/app/MainActivity.java
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Commit generated project changes
+        id: commit
+        run: |
+          set -euo pipefail
+          BRANCH="omni-ai/update-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A generated_project
+
+          if git diff --cached --quiet; then
+            echo "No generated project changes to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "Update Omni AI Android project"
+          git push origin "$BRANCH"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create pull request
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh pr create \
+            --base "$TARGET_BRANCH" \
+            --head "${{ steps.commit.outputs.branch }}" \
+            --title "Update Omni AI Android project" \
+            --body "Regenerates and validates the Android project. Review the generated changes before merging."
