@@ -190,6 +190,7 @@ METHODS = r'''
         final String name = cleanDocumentName(getDocumentName(uri));
 
         new Thread(() -> {
+            File temporary = null;
             try {
                 File folder = safeProjectPath("phone-imports");
 
@@ -198,41 +199,40 @@ METHODS = r'''
                 }
 
                 File destination = safeProjectPath("phone-imports/" + name);
-
                 if (destination.exists()) {
                     throw new Exception(
                         "A file with that name already exists in phone-imports."
                     );
                 }
 
-                InputStream input =
-                    getContentResolver().openInputStream(uri);
-
+                temporary = new File(
+                    folder,
+                    ".import-" + UUID.randomUUID() + ".tmp"
+                );
+                InputStream input = getContentResolver().openInputStream(uri);
                 if (input == null) {
                     throw new Exception("Android could not open this file.");
                 }
 
                 long total = 0;
-
                 try (InputStream in = input;
-                     OutputStream out =
-                         new FileOutputStream(destination)) {
-
+                     OutputStream out = new FileOutputStream(temporary)) {
                     byte[] buffer = new byte[8192];
                     int count;
-
                     while ((count = in.read(buffer)) != -1) {
                         total += count;
-
                         if (total > MAX_FILE_SIZE) {
                             throw new Exception(
                                 "Files larger than 1 MB cannot be imported "
                                 + "into the current editor."
                             );
                         }
-
                         out.write(buffer, 0, count);
                     }
+                }
+
+                if (!temporary.renameTo(destination)) {
+                    throw new Exception("Could not finalize the imported file.");
                 }
 
                 runOnUiThread(() -> {
@@ -242,6 +242,10 @@ METHODS = r'''
                 });
 
             } catch (Exception e) {
+                if (temporary != null && temporary.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    temporary.delete();
+                }
                 runOnUiThread(() ->
                     show("File import failed: " + safeError(e))
                 );
@@ -256,8 +260,9 @@ METHODS = r'''
         }
 
         try {
-            String documentId =
-                DocumentsContract.getDocumentId(folderUri);
+            String documentId = folderUri.equals(grantedFolderUri)
+                ? DocumentsContract.getTreeDocumentId(folderUri)
+                : DocumentsContract.getDocumentId(folderUri);
 
             Uri childrenUri =
                 DocumentsContract.buildChildDocumentsUriUsingTree(
