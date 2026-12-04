@@ -50,20 +50,25 @@ public class OmniGenerationService extends Service {
 
     private static final int NOTIFICATION_ID = 7412;
 
-    // Keep individual requests reasonably sized.
-    private static final int MAX_OUTPUT_TOKENS = 8192;
-    private static final int REASONING_BUDGET = 4096;
+    // AI generation configuration.
+    private static final int MAX_OUTPUT_TOKENS = 32768;
+    private static final int REASONING_BUDGET = 16384;
     private static final int MAX_CONTINUATIONS = 2;
 
-    // Connect timeout and inactivity timeout for the response stream.
+    // Network configuration.
     private static final int CONNECT_TIMEOUT_MS = 60000;
     private static final int READ_TIMEOUT_MS = 600000;
+
+    // UI and progress optimisation.
+    private static final long UI_UPDATE_INTERVAL_MS = 150;
 
     private volatile boolean cancelled = false;
     private volatile HttpURLConnection activeConnection;
 
     private Thread worker;
     private String conversationId = "";
+
+    private long lastProgressUpdateMs = 0;
 
     @Override
     public void onCreate() {
@@ -93,12 +98,15 @@ public class OmniGenerationService extends Service {
             ? "[]"
             : intent.getStringExtra("messages_json");
 
-        if (conversationId == null || conversationId.trim().isEmpty()) {
+        if (conversationId == null ||
+            conversationId.trim().isEmpty()) {
+
             stopSelf();
             return START_NOT_STICKY;
         }
 
         cancelled = false;
+        lastProgressUpdateMs = 0;
 
         startForeground(
             NOTIFICATION_ID,
@@ -142,7 +150,9 @@ public class OmniGenerationService extends Service {
             MODE_PRIVATE
         ).getString("partial_" + conversationId, "");
 
-        if (conversationId != null && !conversationId.isEmpty()) {
+        if (conversationId != null &&
+            !conversationId.isEmpty()) {
+
             saveState("stopped", partial, partial, "");
             broadcastUpdate();
         }
@@ -156,13 +166,17 @@ public class OmniGenerationService extends Service {
         StringBuilder answer = new StringBuilder();
 
         try {
-            updateNotification("Preparing your Nemotron request…");
+
+            updateNotification(
+                "Preparing your Nemotron request…"
+            );
 
             String key = getNvidiaKey();
 
             if (key == null || key.trim().isEmpty()) {
                 throw new Exception(
-                    "No NVIDIA API key was found. Open Settings and save your NVIDIA key."
+                    "No NVIDIA API key was found. " +
+                    "Open Settings and save your NVIDIA key."
                 );
             }
 
@@ -181,7 +195,8 @@ public class OmniGenerationService extends Service {
 
             while (!cancelled && !completed) {
 
-                StringBuilder currentPart = new StringBuilder();
+                StringBuilder currentPart =
+                    new StringBuilder();
 
                 String previousAnswer = answer.toString();
 
@@ -204,9 +219,13 @@ public class OmniGenerationService extends Service {
 
                 answer.append(currentPart);
 
+                // Always persist progress after each request.
+                publishProgress(answer.toString(), true);
+
                 if ("length".equals(finishReason)) {
 
-                    if (continuationCount >= MAX_CONTINUATIONS) {
+                    if (continuationCount >=
+                        MAX_CONTINUATIONS) {
 
                         String finalText = answer.toString();
 
@@ -235,9 +254,10 @@ public class OmniGenerationService extends Service {
                             .put("role", "user")
                             .put(
                                 "content",
-                                "Continue exactly where your previous response ended. " +
-                                "Do not repeat the previous content. " +
-                                "Complete the remaining answer."
+                                "Continue exactly where your previous " +
+                                "response ended. Do not repeat the " +
+                                "previous content. Complete the " +
+                                "remaining answer."
                             )
                     );
 
@@ -274,8 +294,8 @@ public class OmniGenerationService extends Service {
 
                 if (finalText.trim().isEmpty()) {
                     throw new Exception(
-                        "NVIDIA completed the request but returned no visible answer. " +
-                        "Try again with a shorter message."
+                        "NVIDIA completed the request but returned " +
+                        "no visible answer. Try again with a shorter message."
                     );
                 }
 
@@ -286,7 +306,10 @@ public class OmniGenerationService extends Service {
                     ""
                 );
 
-                updateNotification("Nemotron response completed.");
+                updateNotification(
+                    "Nemotron response completed."
+                );
+
                 broadcastUpdate();
             }
 
@@ -298,7 +321,10 @@ public class OmniGenerationService extends Service {
                 partial = getSharedPreferences(
                     PREF_GEN,
                     MODE_PRIVATE
-                ).getString("partial_" + conversationId, "");
+                ).getString(
+                    "partial_" + conversationId,
+                    ""
+                );
             }
 
             if (cancelled) {
@@ -314,7 +340,9 @@ public class OmniGenerationService extends Service {
 
                 String message = e.getMessage();
 
-                if (message == null || message.trim().isEmpty()) {
+                if (message == null ||
+                    message.trim().isEmpty()) {
+
                     message = e.getClass().getSimpleName();
                 }
 
@@ -325,7 +353,9 @@ public class OmniGenerationService extends Service {
                     trim(message, 1800)
                 );
 
-                updateNotification("Nemotron request failed.");
+                updateNotification(
+                    "Nemotron request failed."
+                );
             }
 
             broadcastUpdate();
@@ -337,6 +367,32 @@ public class OmniGenerationService extends Service {
             stopForeground(true);
             stopSelf();
         }
+    }
+
+    // Save and broadcast progress at most once per interval.
+    // Force=true is used at important boundaries and completion.
+    private synchronized void publishProgress(
+        String visibleAnswer,
+        boolean force
+    ) {
+
+        long now = System.currentTimeMillis();
+
+        if (!force &&
+            now - lastProgressUpdateMs < UI_UPDATE_INTERVAL_MS) {
+            return;
+        }
+
+        lastProgressUpdateMs = now;
+
+        saveState(
+            "running",
+            visibleAnswer,
+            "",
+            ""
+        );
+
+        broadcastUpdate();
     }
 
     private JSONArray prepareMessages(JSONArray original)
@@ -361,7 +417,8 @@ public class OmniGenerationService extends Service {
                 hasSystem = true;
             }
 
-            if ("assistant".equals(role) && content.trim().isEmpty()) {
+            if ("assistant".equals(role) &&
+                content.trim().isEmpty()) {
                 continue;
             }
 
@@ -386,12 +443,13 @@ public class OmniGenerationService extends Service {
 
             system.put(
                 "content",
-                "You are Omni AI, a helpful assistant and expert software engineering assistant. " +
-                "Use clear Markdown formatting. Use headings, bold text, bullet lists, " +
+                "You are Omni AI, a helpful assistant and expert " +
+                "software engineering assistant. Use clear Markdown " +
+                "formatting. Use headings, bold text, bullet lists, " +
                 "numbered steps, and horizontal separators when useful. " +
-                "Put programming code in fenced code blocks with language labels. " +
-                "When asked for a complete replacement file, provide the complete file. " +
-                "Be accurate and practical."
+                "Put programming code in fenced code blocks with " +
+                "language labels. When asked for a complete replacement " +
+                "file, provide the complete file. Be accurate and practical."
             );
 
             JSONArray withSystem = new JSONArray();
@@ -406,11 +464,13 @@ public class OmniGenerationService extends Service {
 
         if (result.length() < 2) {
             throw new Exception(
-                "The request needs a system message and at least one user message."
+                "The request needs a system message and at least " +
+                "one user message."
             );
         }
 
-        JSONObject last = result.optJSONObject(result.length() - 1);
+        JSONObject last =
+            result.optJSONObject(result.length() - 1);
 
         if (last == null ||
             !"user".equals(last.optString("role", ""))) {
@@ -434,6 +494,7 @@ public class OmniGenerationService extends Service {
         HttpURLConnection connection = null;
 
         try {
+
             if (cancelled) {
                 return "cancelled";
             }
@@ -443,24 +504,20 @@ public class OmniGenerationService extends Service {
             body.put("model", MODEL);
             body.put("messages", messages);
 
-            // NVIDIA's documented reasoning controls.
-            body.put("reasoning_effort", "medium");
+            // High reasoning configuration.
+            body.put("reasoning_effort", "high");
             body.put("reasoning_budget", REASONING_BUDGET);
 
+            // Maximum output tokens per request.
             body.put("max_tokens", MAX_OUTPUT_TOKENS);
 
-            // Do not set both temperature and top_p.
             body.put("temperature", 0.2);
-
             body.put("stream", true);
 
-            // NVIDIA recommends this for coding-agent responses.
             body.put(
                 "chat_template_kwargs",
-                new JSONObject().put(
-                    "force_nonempty_content",
-                    true
-                )
+                new JSONObject()
+                    .put("force_nonempty_content", true)
             );
 
             connection = (HttpURLConnection)
@@ -497,9 +554,13 @@ public class OmniGenerationService extends Service {
             byte[] requestBytes =
                 body.toString().getBytes(StandardCharsets.UTF_8);
 
-            connection.setFixedLengthStreamingMode(requestBytes.length);
+            connection.setFixedLengthStreamingMode(
+                requestBytes.length
+            );
 
-            try (OutputStream output = connection.getOutputStream()) {
+            try (OutputStream output =
+                     connection.getOutputStream()) {
+
                 output.write(requestBytes);
                 output.flush();
             }
@@ -515,17 +576,16 @@ public class OmniGenerationService extends Service {
                     ? connection.getInputStream()
                     : connection.getErrorStream();
 
-            // NVIDIA documents 202 as a pending invocation.
-            // Do not mistake its JSON response for an SSE stream.
             if (responseCode == 202) {
 
                 String pendingBody = readAll(responseStream);
 
                 throw new Exception(
-                    "NVIDIA returned HTTP 202: the request was accepted " +
-                    "but is still pending. This app currently handles the " +
-                    "streaming HTTP 200 response, not NVIDIA's pending-request " +
-                    "polling flow. Response: " + trim(pendingBody, 900)
+                    "NVIDIA returned HTTP 202: the request was " +
+                    "accepted but is still pending. This app currently " +
+                    "handles streaming HTTP 200 responses, not NVIDIA's " +
+                    "pending-request polling flow. Response: " +
+                    trim(pendingBody, 900)
                 );
             }
 
@@ -549,7 +609,9 @@ public class OmniGenerationService extends Service {
             boolean receivedDone = false;
             boolean receivedAnyEvent = false;
 
-            updateNotification("Connected. Waiting for Nemotron…");
+            updateNotification(
+                "Connected. Waiting for Nemotron…"
+            );
 
             try (
                 BufferedReader reader = new BufferedReader(
@@ -562,13 +624,15 @@ public class OmniGenerationService extends Service {
 
                 String line;
 
-                while ((line = reader.readLine()) != null && !cancelled) {
+                while ((line = reader.readLine()) != null &&
+                       !cancelled) {
 
                     if (!line.startsWith("data:")) {
                         continue;
                     }
 
-                    String data = line.substring(5).trim();
+                    String data =
+                        line.substring(5).trim();
 
                     if (data.isEmpty()) {
                         continue;
@@ -592,11 +656,13 @@ public class OmniGenerationService extends Service {
                     JSONArray choices =
                         event.optJSONArray("choices");
 
-                    if (choices == null || choices.length() == 0) {
+                    if (choices == null ||
+                        choices.length() == 0) {
                         continue;
                     }
 
-                    JSONObject choice = choices.optJSONObject(0);
+                    JSONObject choice =
+                        choices.optJSONObject(0);
 
                     if (choice == null) {
                         continue;
@@ -607,6 +673,7 @@ public class OmniGenerationService extends Service {
 
                     if (!reason.isEmpty() &&
                         !"null".equals(reason)) {
+
                         finishReason = reason;
                     }
 
@@ -617,7 +684,8 @@ public class OmniGenerationService extends Service {
                         continue;
                     }
 
-                    Object contentObject = delta.opt("content");
+                    Object contentObject =
+                        delta.opt("content");
 
                     if (!(contentObject instanceof String)) {
                         continue;
@@ -631,18 +699,11 @@ public class OmniGenerationService extends Service {
 
                     currentPart.append(piece);
 
-                    // Never re-read and re-append the same saved partial.
                     String visibleAnswer =
                         previousAnswer + currentPart.toString();
 
-                    saveState(
-                        "running",
-                        visibleAnswer,
-                        "",
-                        ""
-                    );
-
-                    broadcastUpdate();
+                    // This prevents excessive disk writes and broadcasts.
+                    publishProgress(visibleAnswer, false);
                 }
             }
 
@@ -650,12 +711,18 @@ public class OmniGenerationService extends Service {
                 return "cancelled";
             }
 
+            // Flush the final streamed text before returning.
+            publishProgress(
+                previousAnswer + currentPart.toString(),
+                true
+            );
+
             if (!receivedDone) {
 
                 if (!receivedAnyEvent) {
                     throw new Exception(
-                        "NVIDIA connected but sent no usable streaming events. " +
-                        "The connection closed before the answer arrived."
+                        "NVIDIA connected but sent no usable streaming " +
+                        "events. The connection closed before the answer arrived."
                     );
                 }
 
@@ -674,8 +741,8 @@ public class OmniGenerationService extends Service {
         } catch (java.net.SocketTimeoutException e) {
 
             throw new Exception(
-                "NVIDIA connection timed out after waiting for response data. " +
-                "Check your internet connection and try again. " +
+                "NVIDIA connection timed out after waiting for response " +
+                "data. Check your internet connection and try again. " +
                 "If this keeps happening, the NVIDIA endpoint may be busy."
             );
 
@@ -786,7 +853,10 @@ public class OmniGenerationService extends Service {
 
         Notification.Builder builder =
             Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, "omni_generation")
+                ? new Notification.Builder(
+                    this,
+                    "omni_generation"
+                )
                 : new Notification.Builder(this);
 
         builder
@@ -852,6 +922,7 @@ public class OmniGenerationService extends Service {
     private String getNvidiaKey() {
 
         try {
+
             String stored = getSharedPreferences(
                 PREF_SECURE,
                 MODE_PRIVATE
