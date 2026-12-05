@@ -16,6 +16,17 @@ local.properties
 .env
 .env.*
 !.env.example
+
+# Local Node/Vercel state and temporary agent artifacts
+node_modules/
+.vercel/
+coordinator/.env
+coordinator/.env.*
+!coordinator/.env.example
+agent-result/
+approved-patch/
+agent-publication/
+*.zip
 *.jks
 *.keystore
 secrets.properties

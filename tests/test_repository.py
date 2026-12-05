@@ -44,6 +44,38 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn('android:allowBackup="false"', manifest)
         self.assertIn('android:usesCleartextTraffic="false"', manifest)
 
+    def test_agent_mode_is_opt_in_patch_only_and_requires_approval(self):
+        agent_activity = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/AgentModeActivity.java"
+        ).read_text()
+        home_activity = (
+            ROOT
+            / "generated_project/app/src/main/java/com/aicodingagent/app/ChatHomeActivity.java"
+        ).read_text()
+        manifest = (ROOT / "generated_project/app/src/main/AndroidManifest.xml").read_text()
+        start_route = (ROOT / "api/jobs/start.js").read_text()
+        publisher = (ROOT / "runner-template/coordinator/runner/publish-runner.mjs").read_text()
+        patch_workflow = (ROOT / "runner-template/.github/workflows/agent-patch.yml").read_text()
+        env_example = (ROOT / ".env.example").read_text()
+
+        self.assertIn("For this run, I consent", agent_activity)
+        self.assertIn("createCodeChallenge(verifier)", agent_activity)
+        self.assertIn('"code_verifier"', agent_activity)
+        self.assertIn('body.put("tests", false)', agent_activity)
+        self.assertIn('body.put("execute_commands", false)', agent_activity)
+        self.assertIn('new Intent(ChatHomeActivity.this, AgentModeActivity.class)', home_activity)
+        self.assertIn('android:name=".AgentModeActivity"', manifest)
+        self.assertIn('android:scheme="com.aicodingagent.app"', manifest)
+        self.assertIn('process.env.AGENT_JOBS_ENABLED !== "true"', start_route)
+        self.assertIn("AGENT_JOBS_ENABLED=false", env_example)
+        self.assertIn("draft: true", publisher)
+        self.assertIn("Tests: Not run", publisher)
+        self.assertIn("retention-days: 1", patch_workflow)
+        self.assertIn("actions/checkout", patch_workflow)
+        self.assertIn("MAX_VISIBLE_DIFF_CHARS = 800000", agent_activity)
+        self.assertNotIn("git clone", patch_workflow)
+
     def test_nvidia_catalog_registers_models_and_request_options(self):
         catalog = (
             ROOT

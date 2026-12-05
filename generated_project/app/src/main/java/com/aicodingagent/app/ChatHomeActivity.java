@@ -359,6 +359,16 @@ public class ChatHomeActivity extends Activity {
             new LinearLayout.LayoutParams(dp(44), dp(44))
         );
 
+        Button agentMode = smallButton("Agent");
+        agentMode.setTextSize(10);
+        agentMode.setOnClickListener(v ->
+            startActivity(new Intent(ChatHomeActivity.this, AgentModeActivity.class))
+        );
+        LinearLayout.LayoutParams agentParams =
+            new LinearLayout.LayoutParams(dp(62), dp(44));
+        agentParams.leftMargin = dp(4);
+        top.addView(agentMode, agentParams);
+
         Button settings = smallButton("⚙");
         settings.setOnClickListener(v -> showSettings());
 

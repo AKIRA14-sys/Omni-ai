@@ -1,0 +1,12 @@
+{
+  "name": "omni-ai-agent-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android app and opt-in patch-only Vercel/GitHub Actions coordinator.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test coordinator/test/*.test.js coordinator/test/*.test.mjs"
+  }
+}

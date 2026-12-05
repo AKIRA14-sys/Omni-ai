@@ -1,0 +1,9 @@
+{
+  "name": "omni-ai-agent-coordinator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stateless Vercel coordinator for patch-only Omni AI agent jobs.",
+  "scripts": {
+    "test": "node --test test/*.test.js test/*.test.mjs"
+  }
+}
