@@ -1,6 +1,6 @@
 # Omni AI
 
-Omni AI is an Android coding assistant with a chat interface, a private on-device project workspace, and an optional NVIDIA API connection. It supports project-file attachments, encrypted conversation history, an encrypted generation queue, retry/stop controls, and diff-reviewed workspace edits. The Android app is in `generated_project/`; `generate_project.py` and `nvidia_nemotron_test.py` are incremental source-update scripts, not a clean-room project generator or test runner.
+Omni AI is an Android coding assistant with a chat interface, a private on-device project workspace, an optional NVIDIA API connection, and an opt-in patch-only Agent Mode. It supports project-file attachments, encrypted conversation history, an encrypted generation queue, retry/stop controls, and diff-reviewed workspace edits. The Android app is in `generated_project/`; `generate_project.py` and `nvidia_nemotron_test.py` are incremental source-update scripts, not a clean-room project generator or test runner.
 
 ## Build
 
@@ -23,6 +23,7 @@ The debug APK is written to `generated_project/app/build/outputs/apk/debug/app-d
 ```sh
 python3 -m py_compile generate_project.py nvidia_nemotron_test.py
 python3 -m unittest discover -s tests -v
+npm test
 ```
 
 The GitHub Actions workflow also builds the debug APK on pushes to `main` and pull requests, and supports a manual build or generation operation.
@@ -44,3 +45,9 @@ Choose one in Chat Settings; the workspace also has a streaming test selector an
 ## Workspace and project files
 
 Projects are kept under the app's private storage. Phone-file access uses Android's Storage Access Framework and only applies to user-selected locations. Imported files are limited to 1 MB. Review AI-generated changes before saving them.
+
+## Agent Mode
+
+The Android Agent Mode screen connects to an optional Vercel coordinator and GitHub App. It creates one planner/coder/reviewer pass in a private GitHub Actions runner, shows the proposed diff and reviewer feedback, and labels tests **Not run**. Private-code-to-NVIDIA consent is required for every run. A separate scoped publisher runs only after explicit in-app approval, creates a branch and draft pull request, and never auto-merges.
+
+Agent Mode is **disabled by default and is not deployed/configured**. No production coordinator URL, GitHub App credentials, NVIDIA billing settings, or Vercel/GitHub hard spending limits are verified. Do not enable jobs until the Vercel and GitHub limits/overages and NVIDIA model pricing have been checked. Agent job/artifact retention is designed for 24 hours with GitHub Actions artifacts only; no database is used. See [docs/agent-mode.md](docs/agent-mode.md) for deployment prerequisites, security boundaries, retention, billing gates, and setup.

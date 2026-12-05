@@ -1,0 +1,59 @@
+name: Omni AI Agent Patch
+run-name: Agent patch ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Signed job identifier
+        required: true
+        type: string
+      job_ticket:
+        description: Signed, short-lived patch job ticket
+        required: true
+        type: string
+      coordinator_url:
+        description: Trusted Omni AI coordinator origin
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: omni-agent-patch-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out trusted runner code only
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Ask planner, coder, and reviewer for one patch
+        env:
+          AGENT_JOB_ID: ${{ inputs.job_id }}
+          AGENT_JOB_TICKET: ${{ inputs.job_ticket }}
+          AGENT_COORDINATOR_URL: ${{ inputs.coordinator_url }}
+          AGENT_RUNNER_SHARED_SECRET: ${{ secrets.AGENT_RUNNER_SHARED_SECRET }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: node coordinator/runner/patch-runner.mjs
+
+      - name: Upload temporary patch and review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-result-${{ inputs.job_id }}
+          path: agent-result/agent-result.json
+          if-no-files-found: error
+          retention-days: 1

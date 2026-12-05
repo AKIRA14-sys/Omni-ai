@@ -1,0 +1,76 @@
+name: Omni AI Agent Publisher
+run-name: Agent publish ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Agent job being approved
+        required: true
+        type: string
+      source_run_id:
+        description: Successful patch workflow run ID
+        required: true
+        type: string
+      job_ticket:
+        description: Signed, short-lived patch job ticket
+        required: true
+        type: string
+      approval_ticket:
+        description: Signed user approval ticket
+        required: true
+        type: string
+      coordinator_url:
+        description: Trusted Omni AI coordinator origin
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: omni-agent-publish-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  publish-approved-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out trusted runner code only
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Download the approved patch artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-result-${{ inputs.job_id }}
+          path: approved-patch
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish only the approved patch
+        env:
+          AGENT_JOB_ID: ${{ inputs.job_id }}
+          AGENT_JOB_TICKET: ${{ inputs.job_ticket }}
+          AGENT_APPROVAL_TICKET: ${{ inputs.approval_ticket }}
+          AGENT_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          AGENT_COORDINATOR_URL: ${{ inputs.coordinator_url }}
+          AGENT_RUNNER_SHARED_SECRET: ${{ secrets.AGENT_RUNNER_SHARED_SECRET }}
+        run: node coordinator/runner/publish-runner.mjs
+
+      - name: Upload publication result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-publication-${{ inputs.job_id }}
+          path: agent-publication/publication.json
+          if-no-files-found: error
+          retention-days: 1
