@@ -47,10 +47,10 @@ public class OmniGenerationService extends Service {
         "com.aicodingagent.app.RESUME_GENERATION_QUEUE";
 
     private static final String MODEL =
-        "nvidia/nemotron-3-ultra-550b-a55b";
+        NvidiaModelCatalog.NEMOTRON_3_ULTRA;
 
     private static final String ENDPOINT =
-        "https://integrate.api.nvidia.com/v1/chat/completions";
+        NvidiaModelCatalog.CHAT_COMPLETIONS_ENDPOINT;
 
     private static final String PREF_SECURE = "omni_secure";
     private static final String PREF_GEN = "omni_generation";
@@ -65,7 +65,6 @@ public class OmniGenerationService extends Service {
     // AI generation limits.
     private static final int DEFAULT_OUTPUT_TOKENS = 4096;
     private static final int MAX_OUTPUT_TOKENS = 32768;
-    private static final int REASONING_BUDGET = 16384;
     private static final int MAX_CONTINUATIONS = 2;
 
     // Network configuration.
@@ -191,14 +190,17 @@ public class OmniGenerationService extends Service {
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Connecting to Nemotron 3 Ultra…")
+            buildNotification(
+                "Connecting to " +
+                NvidiaModelCatalog.displayName(activeModel) + "…"
+            )
         );
         saveState("running", "", "", "");
         broadcastUpdate();
 
         worker = new Thread(
             () -> runGeneration(payload),
-            "OmniNemotronGeneration"
+            "OmniNvidiaGeneration"
         );
         worker.start();
     }
@@ -489,7 +491,7 @@ public class OmniGenerationService extends Service {
         try {
 
             updateNotification(
-                "Preparing your Nemotron request…"
+                "Preparing your NVIDIA model request…"
             );
 
             String key = getNvidiaKey();
@@ -505,7 +507,7 @@ public class OmniGenerationService extends Service {
 
             if (messages.length() == 0) {
                 throw new Exception(
-                    "No chat messages were supplied to Nemotron."
+                    "No chat messages were supplied to the NVIDIA model."
                 );
             }
 
@@ -523,8 +525,10 @@ public class OmniGenerationService extends Service {
 
                 updateNotification(
                     continuationCount == 0
-                        ? "Nemotron 3 Ultra is thinking…"
-                        : "Nemotron is continuing your response…"
+                        ? NvidiaModelCatalog.displayName(activeModel)
+                            + " is thinking…"
+                        : NvidiaModelCatalog.displayName(activeModel)
+                            + " is continuing your response…"
                 );
 
                 String finishReason = sendStreamingRequest(
@@ -590,7 +594,8 @@ public class OmniGenerationService extends Service {
                 } else {
 
                     throw new Exception(
-                        "Nemotron ended the response with finish reason: " +
+                        NvidiaModelCatalog.displayName(activeModel) +
+                        " ended the response with finish reason: " +
                         finishReason
                     );
                 }
@@ -628,7 +633,8 @@ public class OmniGenerationService extends Service {
                 );
 
                 updateNotification(
-                    "Nemotron response completed."
+                    NvidiaModelCatalog.displayName(activeModel) +
+                    " response completed."
                 );
 
                 broadcastUpdate();
@@ -665,7 +671,7 @@ public class OmniGenerationService extends Service {
                 );
 
                 updateNotification(
-                    "Nemotron request failed."
+                    "NVIDIA model request failed."
                 );
             }
 
@@ -838,18 +844,11 @@ public class OmniGenerationService extends Service {
             body.put("temperature", temperature);
             body.put("stream", true);
 
-            // Nemotron-specific request parameters are omitted for other model IDs.
-            if (MODEL.equals(model)) {
-                body.put("reasoning_effort", "high");
-                body.put(
-                    "reasoning_budget",
-                    Math.min(REASONING_BUDGET, Math.max(256, maxTokens / 2))
-                );
-                body.put(
-                    "chat_template_kwargs",
-                    new JSONObject().put("force_nonempty_content", true)
-                );
-            }
+            NvidiaModelCatalog.applyRequestOptions(
+                body,
+                model,
+                maxTokens
+            );
 
             connection = (HttpURLConnection)
                 new URL(ENDPOINT).openConnection();
@@ -941,7 +940,7 @@ public class OmniGenerationService extends Service {
             boolean receivedAnyEvent = false;
 
             updateNotification(
-                "Connected. Waiting for Nemotron…"
+                "Connected. Waiting for the NVIDIA model…"
             );
 
             try (
@@ -1309,7 +1308,9 @@ public class OmniGenerationService extends Service {
 
         builder
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Omni AI · Nemotron 3 Ultra")
+            .setContentTitle(
+                "Omni AI · " + NvidiaModelCatalog.displayName(activeModel)
+            )
             .setContentText(message)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -31,7 +31,15 @@ The GitHub Actions workflow also builds the debug APK on pushes to `main` and pu
 
 The NVIDIA API key is encrypted with Android Keystore and stored in app-private preferences. Chat prompts—and any project files explicitly attached to a prompt—are sent to NVIDIA's API when submitted. Chat history, temporary generation checkpoints, and up to three queued requests are encrypted at rest with Android Keystore. Turning off saved chat history erases saved conversations and transient generation state after pending requests are stopped or cancelled. Android backup is disabled; deleting the app removes its app-private workspace and local history.
 
-Do not commit API keys or other credentials. The app uses the NVIDIA endpoint configured in the Android source; model access and pricing depend on the user's NVIDIA account.
+Do not commit API keys or other credentials. Omni AI uses NVIDIA's OpenAI-compatible `https://integrate.api.nvidia.com/v1/chat/completions` endpoint. Built-in model suggestions are:
+
+- `nvidia/nemotron-3-ultra-550b-a55b` (default)
+- `nvidia/nemotron-3.5-bolt-e4b`
+- `moonshotai/kimi-k3.1-pro`
+- `poolside/laguna-xs-2.1`
+- `minimaxai/minimax-m3.1-flash`
+
+Choose one in Chat Settings; the workspace also has a streaming test selector and NVIDIA model discovery. The app adds the model-specific request options shown in NVIDIA's examples where applicable. A suggestion is not a guarantee that the model is enabled for your API key or currently free; check NVIDIA's catalog and account limits. The chat client currently sends text and selected text/code files only: the Kimi image URL example and function-tool execution are not wired into the app.
 
 ## Workspace and project files
 

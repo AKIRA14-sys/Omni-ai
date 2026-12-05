@@ -31,7 +31,7 @@ public class MainActivity extends Activity {
     private static final String PREF = "omni_secure";
     private static final String ALIAS = "omni_nvidia_key";
     private static final String HISTORY_ALIAS = "omni_workspace_history";
-    private static final String BASE = "https://integrate.api.nvidia.com/v1";
+    private static final String BASE = NvidiaModelCatalog.API_BASE;
     private static final int CREATE_ZIP = 501;
     private static final long MAX_FILE_SIZE = 1024 * 1024;
     private static final int PICK_PHONE_FILE = 502;
@@ -45,10 +45,11 @@ public class MainActivity extends Activity {
     private EditText keyInput, promptInput, editor, nameInput;
     private TextView status, output, currentFileLabel, projectLabel;
 
-    // OMNI_NEMOTRON_STREAM_TEST_V1
-    private EditText nemotronPrompt;
-    private TextView nemotronOutput;
-    private Button nemotronButton;
+    // OMNI_NVIDIA_MODEL_STREAM_TEST_V2
+    private EditText modelTestPrompt;
+    private TextView modelTestOutput;
+    private Button modelTestButton;
+    private Spinner modelTestSpinner;
 
     private Spinner mainModel, agentModel, codingModel, researchModel;
     private Spinner projectSpinner;
@@ -185,7 +186,10 @@ public class MainActivity extends Activity {
         page.addView(discover);
         discover.setOnClickListener(v -> discoverModels());
 
-        status = text("Save your NVIDIA key, then discover models.", 13);
+        status = text(
+            "Known model shortcuts are listed; discover models to check account access.",
+            13
+        );
         page.addView(status);
 
         section("YOUR AI TEAM");
@@ -376,31 +380,34 @@ public class MainActivity extends Activity {
         page.addView(export);
         export.setOnClickListener(v -> exportProject());
 
-        section("NVIDIA NEMOTRON — CONNECTION TEST");
+        section("NVIDIA MODEL — STREAMING TEST");
 
         page.addView(text(
-            "Testing nvidia/nemotron-3-ultra-550b-a55b. " +
-            "The response appears as the model generates it.",
+            "Choose a built-in NVIDIA model ID and send a short test prompt. " +
+            "Account access and free-tier limits vary by model.",
             12
         ));
 
-        nemotronPrompt = edit(
-            "Ask Nemotron a question or give it a coding task...", 4
-        );
-        page.addView(nemotronPrompt);
+        modelTestSpinner = new Spinner(this);
+        page.addView(modelTestSpinner);
 
-        nemotronButton = button("Test Nemotron (Streaming)");
-        page.addView(nemotronButton);
+        modelTestPrompt = edit(
+            "Ask the selected model a question or coding task...", 4
+        );
+        page.addView(modelTestPrompt);
 
-        nemotronButton.setOnClickListener(v ->
-            testNemotronStreaming(nemotronPrompt.getText().toString())
+        modelTestButton = button("Test Selected Model (Streaming)");
+        page.addView(modelTestButton);
+
+        modelTestButton.setOnClickListener(v ->
+            testSelectedModelStreaming(modelTestPrompt.getText().toString())
         );
 
-        nemotronOutput = text(
-            "Nemotron's streaming response will appear here.", 13
+        modelTestOutput = text(
+            "The selected model's streaming response will appear here.", 13
         );
-        nemotronOutput.setTextIsSelectable(true);
-        page.addView(nemotronOutput);
+        modelTestOutput.setTextIsSelectable(true);
+        page.addView(modelTestOutput);
 
         section("OMNI AI TEAM CHAT");
 
@@ -575,13 +582,18 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                int accessibleCount = found.size();
+                NvidiaModelCatalog.appendKnownModelIds(found);
                 Collections.sort(found);
 
                 runOnUiThread(() -> {
                     models.clear();
                     models.addAll(found);
                     refreshSpinners();
-                    show("Found " + found.size() + " accessible models.");
+                    show(
+                        "Found " + accessibleCount + " accessible models. " +
+                        "Built-in model shortcuts are also listed; availability may vary."
+                    );
                 });
 
             } catch (Exception e) {
@@ -618,9 +630,37 @@ public class MainActivity extends Activity {
 
             if (pos >= 0) all[i].setSelection(pos);
         }
+
+        refreshModelTestSpinner();
+    }
+
+    private void refreshModelTestSpinner() {
+        if (modelTestSpinner == null) return;
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+            this,
+            android.R.layout.simple_spinner_item,
+            models
+        );
+        adapter.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item
+        );
+        modelTestSpinner.setAdapter(adapter);
+
+        String selectedModel = prefs.getString(
+            "test_model",
+            NvidiaModelCatalog.NEMOTRON_3_ULTRA
+        );
+        int position = models.indexOf(selectedModel);
+        if (position < 0) {
+            position = models.indexOf(NvidiaModelCatalog.NEMOTRON_3_ULTRA);
+        }
+        if (position >= 0) modelTestSpinner.setSelection(position);
     }
 
     private void loadSavedModels() {
+        NvidiaModelCatalog.appendKnownModelIds(models);
+
         try {
             JSONArray a = new JSONArray(
                 prefs.getString("models", "[]")
@@ -634,9 +674,9 @@ public class MainActivity extends Activity {
                 }
             }
 
-            refreshSpinners();
-
         } catch (Exception ignored) {}
+
+        refreshSpinners();
     }
 
     private String selected(Spinner s) {
@@ -647,7 +687,7 @@ public class MainActivity extends Activity {
 
     private void saveRoles() {
         if (models.isEmpty()) {
-            show("Discover models first.");
+            show("No model choices are available.");
             return;
         }
 
@@ -667,14 +707,21 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------
-    // NVIDIA Nemotron 3 Ultra streaming connection test
+    // NVIDIA model streaming connection test
     // ---------------------------------------------------------
 
-    private void testNemotronStreaming(String prompt) {
+    private void testSelectedModelStreaming(String prompt) {
         final String question = prompt == null ? "" : prompt.trim();
+        final String model = selected(modelTestSpinner);
+        final String modelName = NvidiaModelCatalog.displayName(model);
 
         if (question.isEmpty()) {
             show("Enter a question or coding task first.");
+            return;
+        }
+
+        if (model == null || model.trim().isEmpty()) {
+            show("Choose an NVIDIA model first.");
             return;
         }
 
@@ -685,26 +732,25 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (nemotronButton != null) {
-            nemotronButton.setEnabled(false);
+        prefs.edit().putString("test_model", model).apply();
+
+        if (modelTestButton != null) {
+            modelTestButton.setEnabled(false);
         }
 
-        if (nemotronOutput != null) {
-            nemotronOutput.setText("Connecting to NVIDIA Nemotron...\n");
+        if (modelTestOutput != null) {
+            modelTestOutput.setText("Connecting to " + modelName + "...\n");
         }
 
         new Thread(() -> {
             HttpURLConnection connection = null;
 
             try {
-                String model = "nvidia/nemotron-3-ultra-550b-a55b";
-
+                final int maxTokens = 4096;
                 JSONObject body = new JSONObject();
-
                 body.put("model", model);
 
                 JSONArray messages = new JSONArray();
-
                 messages.put(new JSONObject()
                     .put("role", "user")
                     .put("content", question));
@@ -712,19 +758,12 @@ public class MainActivity extends Activity {
                 body.put("messages", messages);
                 body.put("temperature", 1.0);
                 body.put("top_p", 0.95);
-                body.put("max_tokens", 16384);
+                body.put("max_tokens", maxTokens);
                 body.put("stream", true);
-
-                // CORRECTED NVIDIA REQUEST:
-                // chat_template_kwargs belongs directly in the JSON body.
-                // Do not wrap it inside "extra_body".
-                body.put(
-                    "chat_template_kwargs",
-                    new JSONObject().put("enable_thinking", true)
-                );
+                NvidiaModelCatalog.applyRequestOptions(body, model, maxTokens);
 
                 URL url = new URL(
-                    BASE + "/chat/completions"
+                    NvidiaModelCatalog.CHAT_COMPLETIONS_ENDPOINT
                 );
 
                 connection = (HttpURLConnection)
@@ -734,32 +773,28 @@ public class MainActivity extends Activity {
                 connection.setConnectTimeout(30000);
                 connection.setReadTimeout(240000);
                 connection.setDoOutput(true);
+                connection.setUseCaches(false);
 
                 connection.setRequestProperty(
-                    "Authorization", "Bearer " + key
-                );
-
+                    "Authorization", "Bearer " + key);
                 connection.setRequestProperty(
-                    "Content-Type", "application/json"
-                );
-
+                    "Content-Type", "application/json; charset=UTF-8");
                 connection.setRequestProperty(
-                    "Accept", "text/event-stream"
-                );
+                    "Accept", "text/event-stream");
+
+                byte[] request = body.toString()
+                    .getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(request.length);
 
                 try (OutputStream stream = connection.getOutputStream()) {
-                    stream.write(
-                        body.toString().getBytes(StandardCharsets.UTF_8)
-                    );
+                    stream.write(request);
                     stream.flush();
                 }
 
                 int code = connection.getResponseCode();
 
                 if (code < 200 || code >= 300) {
-                    InputStream errorStream =
-                        connection.getErrorStream();
-
+                    InputStream errorStream = connection.getErrorStream();
                     ByteArrayOutputStream errorBytes =
                         new ByteArrayOutputStream();
 
@@ -780,98 +815,89 @@ public class MainActivity extends Activity {
                     );
                 }
 
+                if (code == 202) {
+                    throw new Exception(
+                        "NVIDIA accepted the request as pending (HTTP 202). " +
+                        "This test currently handles streaming HTTP 200 responses."
+                    );
+                }
+
+                InputStream responseStream = connection.getInputStream();
+                if (responseStream == null) {
+                    throw new Exception("NVIDIA returned no streaming response.");
+                }
+
                 StringBuilder answer = new StringBuilder();
 
-                try (BufferedReader reader =
-                    new BufferedReader(
-                        new InputStreamReader(
-                            connection.getInputStream(),
-                            StandardCharsets.UTF_8
-                        )
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                        responseStream,
+                        StandardCharsets.UTF_8
                     )
-                ) {
+                )) {
                     String line;
 
                     while ((line = reader.readLine()) != null) {
-                        if (!line.startsWith("data:")) {
-                            continue;
-                        }
+                        if (!line.startsWith("data:")) continue;
 
                         String data = line.substring(5).trim();
-
                         if (data.isEmpty()) continue;
                         if ("[DONE]".equals(data)) break;
 
                         JSONObject event;
-
                         try {
                             event = new JSONObject(data);
                         } catch (Exception ignored) {
                             continue;
                         }
 
-                        JSONArray choices =
-                            event.optJSONArray("choices");
+                        JSONArray choices = event.optJSONArray("choices");
+                        if (choices == null || choices.length() == 0) continue;
 
-                        if (choices == null || choices.length() == 0) {
-                            continue;
-                        }
-
-                        JSONObject choice =
-                            choices.optJSONObject(0);
-
+                        JSONObject choice = choices.optJSONObject(0);
                         if (choice == null) continue;
 
-                        JSONObject delta =
-                            choice.optJSONObject("delta");
-
+                        JSONObject delta = choice.optJSONObject("delta");
                         if (delta == null) continue;
 
                         Object content = delta.opt("content");
-
                         if (content instanceof String) {
                             String piece = (String) content;
+                            if (piece.isEmpty()) continue;
 
-                            if (!piece.isEmpty()) {
-                                answer.append(piece);
+                            answer.append(piece);
+                            final String visible = answer.toString();
 
-                                final String visible = answer.toString();
-
-                                runOnUiThread(() -> {
-                                    if (nemotronOutput != null) {
-                                        nemotronOutput.setText(visible);
-                                    }
-                                });
-                            }
+                            runOnUiThread(() -> {
+                                if (modelTestOutput != null) {
+                                    modelTestOutput.setText(visible);
+                                }
+                            });
                         }
                     }
                 }
 
                 if (answer.length() == 0) {
                     throw new Exception(
-                        "The stream connected, but no answer text "
-                        + "was received. Try again or check the "
-                        + "model endpoint response."
+                        "The stream connected, but no answer text was received. " +
+                        "Check model access and the NVIDIA response."
                     );
                 }
 
-                runOnUiThread(() ->
-                    show("Nemotron finished responding.")
-                );
+                runOnUiThread(() -> show(modelName + " finished responding."));
 
             } catch (Exception e) {
                 String message = safeError(e);
 
                 runOnUiThread(() -> {
-                    if (nemotronOutput != null) {
-                        nemotronOutput.setText(
-                            "Nemotron test failed:\n" + message
+                    if (modelTestOutput != null) {
+                        modelTestOutput.setText(
+                            modelName + " test failed:\n" + message
                         );
                     }
-
                     show(
-                        "Nemotron test failed. "
-                        + "See the response area for details."
+                        modelName + " test failed. " +
+                        "See the response area for details."
                     );
                 });
 
@@ -881,8 +907,8 @@ public class MainActivity extends Activity {
                 }
 
                 runOnUiThread(() -> {
-                    if (nemotronButton != null) {
-                        nemotronButton.setEnabled(true);
+                    if (modelTestButton != null) {
+                        modelTestButton.setEnabled(true);
                     }
                 });
             }
@@ -967,6 +993,7 @@ public class MainActivity extends Activity {
         body.put("model", model);
         body.put("temperature", 0.25);
         body.put("max_tokens", 3000);
+        NvidiaModelCatalog.applyRequestOptions(body, model, 3000);
 
         JSONArray messages = new JSONArray();
 

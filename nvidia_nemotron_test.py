@@ -11,6 +11,7 @@ JAVA = ROOT / (
 )
 
 MARKER = "OMNI_NEMOTRON_STREAM_TEST_V1"
+CURRENT_MARKER = "OMNI_NVIDIA_MODEL_STREAM_TEST_V2"
 
 
 def replace_once(source, old, new, label):
@@ -31,6 +32,10 @@ def main():
         )
 
     source = JAVA.read_text(encoding="utf-8")
+
+    if CURRENT_MARKER in source:
+        print("NVIDIA model streaming test is already installed.")
+        return
 
     if MARKER in source:
         print("Nemotron streaming test is already installed.")
