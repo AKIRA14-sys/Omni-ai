@@ -4,8 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash, randomBytes } = require("node:crypto");
 const startConnect = require("../../api/github/connect/start.js");
-const oauthCallback = require("../../api/github/oauth/callback.js");
-const exchangeOAuth = require("../../api/github/oauth/exchange.js");
+const oauthRoute = require("../../api/github/oauth/callback.js");
+const { callback: oauthCallback, exchange: exchangeOAuth } = oauthRoute;
 const { signToken, verifyToken } = require("../lib/security");
 
 const secret = "oauth-test-secret-" + randomBytes(32).toString("hex");
@@ -189,4 +189,32 @@ test("missing GitHub App installation never returns or stores the user OAuth tok
     global.fetch = previousFetch;
     restore();
   }
+});
+
+test("combined OAuth route preserves per-URL method checks and rewrite dispatch", async () => {
+  const restore = setEnv({ STATE_SIGNING_SECRET: secret });
+  try {
+    const challenge = Buffer.from("z".repeat(32)).toString("base64url");
+    const state = signToken({ typ: "oauth", code_challenge: challenge }, secret, 600);
+
+    const callbackRes = response();
+    await oauthRoute({ method: "GET", query: { code: "one-time-code", state }, headers: {} }, callbackRes);
+    assert.equal(callbackRes.statusCode, 302);
+    assert.equal(new URL(callbackRes.headers.Location).searchParams.get("code"), "one-time-code");
+
+    const postCallbackRes = response();
+    await oauthRoute({ method: "POST", query: {}, headers: {}, body: {} }, postCallbackRes);
+    assert.equal(postCallbackRes.statusCode, 405);
+    assert.deepEqual(JSON.parse(postCallbackRes.body), { error: "Use GET for this endpoint." });
+
+    const getExchangeRes = response();
+    await oauthRoute({ method: "GET", query: { operation: "exchange", code: "one-time-code", state }, headers: {} }, getExchangeRes);
+    assert.equal(getExchangeRes.statusCode, 405);
+    assert.deepEqual(JSON.parse(getExchangeRes.body), { error: "Use POST for this endpoint." });
+
+    const postExchangeRes = response();
+    await oauthRoute({ method: "POST", query: { operation: "exchange" }, headers: {}, body: {} }, postExchangeRes);
+    assert.equal(postExchangeRes.statusCode, 400);
+    assert.deepEqual(JSON.parse(postExchangeRes.body), { error: "OAuth exchange request is incomplete." });
+  } finally { restore(); }
 });
