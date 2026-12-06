@@ -10,5 +10,11 @@
         { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" }
       ]
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/github/oauth/exchange",
+      "destination": "/api/github/oauth/callback?operation=exchange"
+    }
   ]
 }
